@@ -15,7 +15,10 @@ import {
   type Source,
 } from "@/lib/beat-pulse/engine";
 import type { SpectrumSettings } from "@/lib/beat-pulse/spectrum";
+import { DEFAULT_LYRIC_STYLE, LYRIC_FONTS, isUserFont, nearestWeight, userFontFamily, type LyricStyle } from "@/lib/beat-pulse/lyric-style";
 import SpectrumPanel from "./SpectrumPanel";
+import TextPanel from "./TextPanel";
+import { loadUserFonts, removeUserFont, type UserFont } from "./user-fonts";
 import Transport from "./Transport";
 import { ColorField, Hint, Icon, Param, Row, Section, Segmented, Switch, type IconName } from "./ui";
 import { parseLrc, stringifyLrc } from "@/lib/beat-pulse/lyrics";
@@ -111,6 +114,11 @@ export default function Studio() {
     (p: Partial<SpectrumSettings>) => setSettings((s) => ({ ...s, spec: { ...s.spec, ...p } })),
     [],
   );
+  const patchLyric = useCallback(
+    (p: Partial<LyricStyle>) => setSettings((s) => ({ ...s, lyricStyle: { ...s.lyricStyle, ...p } })),
+    [],
+  );
+  const [userFonts, setUserFonts] = useState<UserFont[]>([]);
 
   // Remember the current look between visits.
   useEffect(() => {
@@ -119,10 +127,11 @@ export default function Studio() {
 
   const allPresets: Preset[] = [...BUILT_INS, ...userPresets];
   const current = allPresets.find((p) => p.name === presetName);
-  const edited = !current || !sameSettings(current.settings, settings);
+  const edited = !current || !sameSettings(keepCaptions(current.settings, settings), settings);
 
+  // Looks never change the captions: those come from the Text tab only.
   function applyPreset(p: Preset) {
-    setSettings(p.settings);
+    setSettings((s) => keepCaptions(p.settings, s));
     setPresetName(p.name);
     setPresetMsg("");
   }
@@ -204,6 +213,7 @@ export default function Studio() {
     vis.onBpm = setBpm;
     vis.onMilkdrop = setMdStatus;
     vis.onMilkdropPreset = (name) => setSettings((s) => ({ ...s, mdPreset: name }));
+    vis.fontFor = fontFamilyFor;
     vis.start();
     visRef.current = vis;
     return () => vis.destroy();
@@ -214,6 +224,32 @@ export default function Studio() {
   useEffect(() => {
     if (visRef.current) visRef.current.lines = parseLrc(lyrics);
   }, [lyrics]);
+
+  // Your own font files, kept in this browser.
+  useEffect(() => {
+    let live = true;
+    void loadUserFonts().then((fonts) => live && setUserFonts(fonts));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // Fetch the caption font as soon as it's picked, so the video never draws a stand-in.
+  const { font: capFont, weight: capWeight, italic: capItalic } = settings.lyricStyle;
+  useEffect(() => {
+    const w = nearestWeight(LYRIC_FONTS.find((f) => f.id === capFont), capWeight);
+    void document.fonts.load(`${capItalic ? "italic " : ""}${w} 48px ${fontFamilyFor(capFont)}`).catch(() => {});
+  }, [capFont, capWeight, capItalic, userFonts]);
+
+  async function forgetUserFont(f: UserFont) {
+    try {
+      await removeUserFont(f.id);
+    } catch {
+      // Not removed from storage; still hidden for now.
+    }
+    setUserFonts((list) => list.filter((x) => x.id !== f.id));
+    if (settings.lyricStyle.font === f.id) patchLyric({ font: DEFAULT_LYRIC_STYLE.font });
+  }
 
   // Elapsed-seconds counter while Whisper works.
   useEffect(() => {
@@ -797,6 +833,27 @@ export default function Studio() {
     ["motion", "Motion", "motion", motionTab],
     ["effects", "Effects", "sparkle", effectsTab],
     ["spectrum", "Spectrum", "bars", <SpectrumPanel key="spec" spec={settings.spec} patch={patchSpec} frame={[cw, ch]} accent={settings.accent} />],
+    [
+      "text",
+      "Text",
+      "wand",
+      <TextPanel
+        key="text"
+        style={settings.lyricStyle}
+        patch={patchLyric}
+        showLyrics={settings.showLyrics}
+        onShowLyrics={(v) => set("showLyrics", v)}
+        pos={settings.lyricPos}
+        onPos={(v) => set("lyricPos", v)}
+        size={settings.lyricSize}
+        onSize={(v) => set("lyricSize", v)}
+        sizeDefault={DEFAULTS.lyricSize}
+        userFonts={userFonts}
+        onUserFontAdded={(f) => setUserFonts((list) => [...list.filter((x) => x.id !== f.id), f])}
+        onUserFontRemove={forgetUserFont}
+        onPreview={() => visRef.current?.previewLyric()}
+      />,
+    ],
     ["output", "Output", "film", outputTab],
   ];
 
@@ -1116,7 +1173,7 @@ export default function Studio() {
                 aria-selected={ui.tab === id}
                 aria-controls="inspector-body"
                 onClick={() => patchUi({ tab: id })}
-                className={`relative flex min-w-0 flex-1 cursor-pointer items-center justify-center border-0 bg-transparent px-0.5 text-[11px] font-medium transition-colors ${
+                className={`relative flex min-w-0 flex-auto cursor-pointer items-center justify-center border-0 bg-transparent px-[3px] text-[11px] font-medium transition-colors ${
                   ui.tab === id ? "text-white" : "text-[var(--bp-text-3)] hover:text-[var(--bp-text)]"
                 }`}
               >
@@ -1128,7 +1185,7 @@ export default function Studio() {
               </button>
             ))}
           </div>
-          <div id="inspector-body" role="tabpanel" aria-labelledby={`tab-${ui.tab}`} className="bp-scroll min-h-0 flex-1 overflow-y-auto lg:overscroll-contain">
+          <div id="inspector-body" role="tabpanel" aria-labelledby={`tab-${ui.tab}`} className="bp-scroll relative min-h-0 flex-1 overflow-y-auto lg:overscroll-contain">
             {TABS.map(([id, , , body]) => (
               <div key={id} hidden={ui.tab !== id}>
                 {body}
@@ -1157,7 +1214,7 @@ export default function Studio() {
 
 // ---- workspace preferences ----
 
-type TabId = "looks" | "scene" | "motion" | "effects" | "spectrum" | "output";
+type TabId = "looks" | "scene" | "motion" | "effects" | "spectrum" | "text" | "output";
 type UiPrefs = { inspectorW: number; lyricsH: number; inspectorOpen: boolean; lyricsOpen: boolean; tab: TabId };
 const UI_KEY = "beatPulse.ui.v1";
 const MIN_W = 320;
@@ -1169,7 +1226,7 @@ const UI_DEFAULTS: UiPrefs = { inspectorW: 360, lyricsH: 180, inspectorOpen: tru
 function loadUi(): UiPrefs {
   try {
     const r = JSON.parse(localStorage.getItem(UI_KEY) || "{}") as Partial<UiPrefs>;
-    const tabs: TabId[] = ["looks", "scene", "motion", "effects", "spectrum", "output"];
+    const tabs: TabId[] = ["looks", "scene", "motion", "effects", "spectrum", "text", "output"];
     return {
       inspectorW: clampW(Number(r.inspectorW) || UI_DEFAULTS.inspectorW),
       lyricsH: clampH(Number(r.lyricsH) || UI_DEFAULTS.lyricsH),
@@ -1180,4 +1237,29 @@ function loadUi(): UiPrefs {
   } catch {
     return UI_DEFAULTS;
   }
+}
+
+// ---- captions ----
+
+/** A look's settings with the caption settings taken from the current ones. */
+function keepCaptions(look: Settings, cur: Settings): Settings {
+  return { ...look, showLyrics: cur.showLyrics, lyricPos: cur.lyricPos, lyricSize: cur.lyricSize, lyricStyle: cur.lyricStyle };
+}
+
+const familyCache = new Map<string, string>();
+/** CSS font-family list for a caption font id, for drawing on the canvas. */
+function fontFamilyFor(id: string): string {
+  if (isUserFont(id)) return `"${userFontFamily(id)}", system-ui, sans-serif`;
+  const cached = familyCache.get(id);
+  if (cached) return cached;
+  const f = LYRIC_FONTS.find((x) => x.id === id) ?? LYRIC_FONTS[0];
+  let fam = f.family ?? "";
+  if (!fam && f.cssVar) {
+    const root = document.getElementById("beat-pulse-root") ?? document.documentElement;
+    const v = getComputedStyle(root).getPropertyValue(f.cssVar).trim();
+    fam = v ? `${v}, system-ui, sans-serif` : "";
+  }
+  if (!fam) return "system-ui, sans-serif"; // not ready yet; try again next frame
+  familyCache.set(id, fam);
+  return fam;
 }

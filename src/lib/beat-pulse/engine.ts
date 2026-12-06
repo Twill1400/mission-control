@@ -1,5 +1,6 @@
 // Beat Pulse engine: reads the song through Web Audio, finds kick, snare and
 // hi-hat hits, moves each effect with a spring, and draws the frame.
+import { applyCase, rgba, type LyricStyle } from "./lyric-style";
 import type { LyricLine } from "./lyrics";
 import { MilkdropLayer } from "./milkdrop";
 import { PostFX } from "./postfx";
@@ -52,6 +53,7 @@ export type Settings = {
   showLyrics: boolean;
   lyricPos: LyricPos;
   lyricSize: number; // % of the frame's short side
+  lyricStyle: LyricStyle;
 };
 
 export type Meters = Partial<Record<Source, HTMLElement | null>>;
@@ -145,6 +147,14 @@ export class Visualizer {
   /** Called when the engine picks a new MilkDrop preset itself (auto-cycle). */
   onMilkdropPreset: (name: string) => void = () => {};
   meters: Meters = {};
+  /** Turns a lyric font id into a CSS font-family list. Set by the page, which knows where the fonts live. */
+  fontFor: (id: string) => string = () => "system-ui, sans-serif";
+  private previewAt = 0;
+
+  /** Plays the caption entrance once while paused, so it can be tried out. */
+  previewLyric() {
+    this.previewAt = performance.now();
+  }
 
   private canvas: HTMLCanvasElement; // visible output (WebGL)
   private frame: HTMLCanvasElement; // 2D frame before post effects
@@ -679,43 +689,164 @@ export class Visualizer {
     }
     if (k < 0) return false;
     const cur = timed[k];
-    if (!timed[k + 1] && now - cur.t! > 6) return false;
+    const next = timed[k + 1];
+    const age = now - cur.t!;
+    if (!next && age > 6) return false;
+    const lineDur = next ? Math.max(0.3, next.t! - cur.t!) : Math.min(6, Math.max(1.5, cur.text.length * 0.07));
 
+    const ls = st.lyricStyle;
     const fs = Math.round((M * st.lyricSize) / 100);
-    const lh = fs * 1.22;
-    const pad = fs * 0.55;
-    g.font = `700 ${fs}px "Space Grotesk", Inter, system-ui, sans-serif`;
-    const maxW = W * 0.82 - pad * 2;
-    const rows: string[] = [];
-    let line = "";
-    for (const w of cur.text.split(/\s+/)) {
-      const test = line ? `${line} ${w}` : w;
-      if (g.measureText(test).width > maxW && line) {
-        rows.push(line);
-        line = w;
-      } else line = test;
+    const lh = (fs * ls.lineHeight) / 100;
+    const boxed = ls.box !== "none";
+    const pad = boxed ? (fs * ls.boxPadding) / 100 : 0;
+
+    g.save();
+    g.font = `${ls.italic ? "italic " : ""}${ls.weight} ${fs}px ${this.fontFor(ls.font)}`;
+    if ("letterSpacing" in g) g.letterSpacing = `${((ls.letterSpacing / 100) * fs).toFixed(2)}px`;
+    g.textAlign = "left";
+    g.textBaseline = "middle";
+
+    // Lay the words out in rows.
+    const words = applyCase(cur.text, ls.textCase).split(/\s+/).filter(Boolean);
+    const space = g.measureText(" ").width;
+    const maxW = Math.max(fs, (W * ls.maxWidth) / 100 - pad * 2);
+    type Word = { text: string; x: number; w: number; i: number; c0: number };
+    const rows: { words: Word[]; w: number }[] = [];
+    let row: Word[] = [];
+    let x = 0;
+    let chars = 0;
+    words.forEach((text, i) => {
+      const w = g.measureText(text).width;
+      if (row.length && x + w > maxW) {
+        rows.push({ words: row, w: x - space });
+        row = [];
+        x = 0;
+      }
+      row.push({ text, x, w, i, c0: chars });
+      chars += text.length;
+      x += w + space;
+    });
+    if (row.length) rows.push({ words: row, w: x - space });
+    if (!rows.length) {
+      g.restore();
+      return false;
     }
-    if (line) rows.push(line);
-    const bw = Math.max(...rows.map((r) => g.measureText(r).width)) + pad * 2;
-    const bh = rows.length * lh + pad * 1.4;
+
+    const blockW = ls.box === "band" ? maxW : Math.max(...rows.map((r) => r.w));
+    const textH = rows.length * lh;
+    const bw = blockW + pad * 2;
+    const bh = textH + pad * 1.4;
     let cy = H / 2;
     if (st.lyricPos === "top") cy = M * 0.08 + bh / 2;
     if (st.lyricPos === "bottom") {
       cy = H - (SpectrumLayer.coversBottom(st.spec) ? M * 0.08 + (st.spec.height / 100) * M + M * 0.04 : M * 0.08) - bh / 2;
     }
-    g.save();
-    g.translate(W / 2, cy);
-    g.globalAlpha = Math.min(1, (now - cur.t!) / 0.15);
-    g.fillStyle = "rgba(0,0,0,0.62)";
-    g.beginPath();
-    g.roundRect(-bw / 2, -bh / 2, bw, bh, fs * 0.35);
-    g.fill();
-    g.fillStyle = "#FFFFFF";
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    rows.forEach((r, i) => g.fillText(r, 0, -bh / 2 + pad * 0.7 + lh * (i + 0.5)));
+    cy += (ls.offsetY / 100) * H;
+    const cx = W / 2 + (ls.offsetX / 100) * W;
+    const rowX = (r: { w: number }) => (ls.align === "left" ? -blockW / 2 : ls.align === "right" ? blockW / 2 - r.w : -r.w / 2);
+
+    // Entrance. While paused the line shows in full, unless an entrance preview is playing.
+    const animAge = this.audio.paused ? (this.previewAt ? (performance.now() - this.previewAt) / 1000 : Infinity) : age;
+    const p = ls.anim === "none" || ls.animTime <= 0 ? 1 : Math.min(1, (animAge * 1000) / ls.animTime);
+    const ease = 1 - (1 - p) ** 3;
+    const back = p >= 1 ? 1 : 1 + 2.7 * (p - 1) ** 3 + 1.7 * (p - 1) ** 2;
+    let alpha = ls.opacity / 100;
+    g.translate(cx, cy);
+    if (ls.anim === "fade") alpha *= ease;
+    if (ls.anim === "pop") {
+      alpha *= Math.min(1, p * 3);
+      const sc = 0.55 + 0.45 * back;
+      g.scale(sc, sc);
+    }
+    if (ls.anim === "rise") {
+      alpha *= ease;
+      g.translate(0, (1 - ease) * fs * 0.9);
+    }
+    if (ls.anim === "slide") {
+      alpha *= ease;
+      g.translate(-(1 - ease) * W * 0.1, 0);
+    }
+    const unitP = (u: number, n: number) => {
+      // words / type: each unit comes in over its share of the entrance
+      if (ls.anim !== "words" && ls.anim !== "type") return 1;
+      return Math.max(0, Math.min(1, p * n - u));
+    };
+    g.globalAlpha = alpha;
+
+    // Box.
+    if (boxed && ls.boxOpacity > 0) {
+      g.save();
+      if (ls.anim === "words" || ls.anim === "type") g.globalAlpha = alpha * Math.min(1, p * 4);
+      g.fillStyle = rgba(ls.boxColor, ls.boxOpacity);
+      const rad = (fs * ls.boxRadius) / 100;
+      g.beginPath();
+      if (ls.box === "box") g.roundRect(-bw / 2, -bh / 2, bw, bh, Math.min(rad, bh / 2));
+      else if (ls.box === "band") g.rect(-cx - 2, -bh / 2, W + 4, bh);
+      else {
+        rows.forEach((r, i) => {
+          const y = -textH / 2 + lh * i;
+          const h = lh + pad * 0.6;
+          g.roundRect(rowX(r) - pad, y + (lh - h) / 2, r.w + pad * 2, h, Math.min(rad, h / 2));
+        });
+      }
+      g.fill();
+      g.restore();
+    }
+
+    // Text.
+    const stroke = ls.strokeWidth > 0 ? (fs * ls.strokeWidth) / 100 : 0;
+    const shadow = ls.shadowOpacity > 0 && (ls.shadowBlur > 0 || ls.shadowX !== 0 || ls.shadowY !== 0);
+    const setShadow = (on: boolean) => {
+      g.shadowColor = on ? rgba(ls.shadowColor, ls.shadowOpacity) : "transparent";
+      g.shadowBlur = on ? (fs * ls.shadowBlur) / 100 : 0;
+      g.shadowOffsetX = on ? (fs * ls.shadowX) / 100 : 0;
+      g.shadowOffsetY = on ? (fs * ls.shadowY) / 100 : 0;
+    };
+    g.lineJoin = "round";
+    g.miterLimit = 2;
+    g.lineWidth = stroke * 2;
+    g.strokeStyle = ls.strokeColor;
+    const sung = ls.karaoke ? Math.min(1, age / (lineDur * 0.9)) * words.length : -1;
+    const nUnits = ls.anim === "type" ? Math.max(1, chars) : words.length;
+
+    rows.forEach((r, ri) => {
+      const y = -textH / 2 + lh * (ri + 0.5);
+      const x0 = rowX(r);
+      let fill: string | CanvasGradient = ls.color;
+      if (ls.gradient) {
+        const gr = g.createLinearGradient(0, y - fs * 0.5, 0, y + fs * 0.5);
+        gr.addColorStop(0, ls.color);
+        gr.addColorStop(1, ls.color2);
+        fill = gr;
+      }
+      for (const w of r.words) {
+        let text = w.text;
+        let a = 1;
+        let dy = 0;
+        if (ls.anim === "type") {
+          const shown = Math.floor(p * nUnits + 0.0001) - w.c0;
+          if (shown <= 0) continue;
+          text = text.slice(0, shown);
+        } else if (ls.anim === "words") {
+          a = unitP(w.i, nUnits);
+          if (a <= 0) continue;
+          dy = (1 - (1 - (1 - a) ** 3)) * fs * 0.35;
+        }
+        g.globalAlpha = alpha * a;
+        const lit = sung >= 0 && w.i + 0.5 <= sung;
+        g.fillStyle = lit ? ls.karaokeColor : fill;
+        if (stroke) {
+          setShadow(shadow);
+          g.strokeText(text, x0 + w.x, y + dy);
+          setShadow(false);
+          g.fillText(text, x0 + w.x, y + dy);
+        } else {
+          setShadow(shadow);
+          g.fillText(text, x0 + w.x, y + dy);
+        }
+      }
+    });
     g.restore();
-    g.globalAlpha = 1;
     return true;
   }
 }

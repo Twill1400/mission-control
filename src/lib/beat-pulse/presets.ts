@@ -2,6 +2,7 @@
 // and exporting / importing them as .json files. Anything loaded from storage
 // or a file goes through normalizeSettings, so a bad value can't break the page.
 import { EFFECTS, SOURCES, type EffectId, type EffectSetting, type Settings } from "./engine";
+import { DEFAULT_LYRIC_STYLE, normalizeLyricStyle, type LyricStyle } from "./lyric-style";
 import { DEFAULT_SPEC, normalizeSpec, withMode, type SpectrumSettings } from "./spectrum";
 
 export type Preset = { name: string; settings: Settings };
@@ -45,6 +46,7 @@ export const DEFAULTS: Settings = {
   showLyrics: true,
   lyricPos: "bottom",
   lyricSize: 5.5,
+  lyricStyle: DEFAULT_LYRIC_STYLE,
 };
 
 type Overrides = Partial<Omit<Settings, "effects" | "spec">> & {
@@ -303,6 +305,7 @@ export function normalizeSettings(raw: unknown): Settings {
     showLyrics: bool(r.showLyrics, D.showLyrics),
     lyricPos: pick(r.lyricPos, ["top", "middle", "bottom"] as const, D.lyricPos),
     lyricSize: num(r.lyricSize, 3, 10, D.lyricSize),
+    lyricStyle: normalizeLyricStyle(r.lyricStyle),
   };
 }
 
@@ -388,6 +391,21 @@ export function loadSpecPresets(): SpecPreset[] {
     .slice(0, MAX_USER);
 }
 export const saveSpecPresets = (list: SpecPreset[]) => write(SPEC_KEY, list.slice(0, MAX_USER));
+
+// ---- text styles (just the lyric look) ----
+
+export type TextPreset = { name: string; style: LyricStyle };
+const TEXT_KEY = "beatPulse.textStyles.v1";
+
+export function loadTextPresets(): TextPreset[] {
+  const r = read(TEXT_KEY);
+  if (!Array.isArray(r)) return [];
+  return r
+    .map((p) => ({ name: cleanName((p as TextPreset)?.name), style: normalizeLyricStyle((p as TextPreset)?.style) }))
+    .filter((p) => p.name)
+    .slice(0, MAX_USER);
+}
+export const saveTextPresets = (list: TextPreset[]) => write(TEXT_KEY, list.slice(0, MAX_USER));
 
 /** "Name", "Name copy", "Name copy 2"… whichever is free. */
 export function copyName(name: string, taken: (n: string) => boolean) {
