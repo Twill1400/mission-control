@@ -7,6 +7,7 @@ import {
   Visualizer,
   type EffectId,
   type EffectSetting,
+  type CardShape,
   type Layout,
   type LyricPos,
   type MilkdropStatus,
@@ -741,6 +742,24 @@ export default function Studio() {
                 </button>
               ))}
             </div>
+            {settings.layout === "card" && (
+              <div className="flex flex-col gap-1.5 text-sm">
+                <span>Card shape</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      ["frame", `Match ${aspect}`],
+                      ["square", "Square"],
+                      ["image", "Image's own"],
+                    ] as [CardShape, string][]
+                  ).map(([id, name]) => (
+                    <button key={id} type="button" aria-pressed={settings.cardShape === id} onClick={() => set("cardShape", id)} className={pill(settings.cardShape === id)}>
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {settings.layout === "card" &&
               (
                 [

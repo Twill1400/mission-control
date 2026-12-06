@@ -19,6 +19,7 @@ export type EffectId =
   | "glitch"
   | "blur";
 export type Layout = "fill" | "card";
+export type CardShape = "frame" | "square" | "image";
 export type EffectSetting = { amount: number; source: Source }; // amount 0–100, 0 = off
 
 export const SOURCES: Source[] = ["kick", "snare", "hats", "volume"];
@@ -34,6 +35,7 @@ export type Settings = {
   vignette: number; // 0–100
   grain: number; // 0–100, film grain
   layout: Layout; // fill: image covers the frame; card: image floats over a blurred copy
+  cardShape: CardShape; // frame: same shape as the video; square; image: the picture's own shape
   cardSize: number; // % of the frame
   cardRadius: number; // corner radius, % of card's short side
   bgBlur: number; // 0–100
@@ -488,11 +490,22 @@ export class Visualizer {
         g.fillStyle = `rgba(0,0,0,${st.bgDim / 100})`;
         g.fillRect(0, 0, W, H);
       }
-      // Card: the sharp image, fitted inside cardSize% of the frame.
+      // Card: the sharp image inside cardSize% of the frame. Frame and square
+      // shapes crop the picture to fill the card; image keeps its own shape.
       const box = st.cardSize / 100;
-      const fit = Math.min((W * box) / iw, (H * box) / ih);
-      const cw = iw * fit;
-      const ch = ih * fit;
+      let cw: number;
+      let ch: number;
+      if (st.cardShape === "image") {
+        const fit = Math.min((W * box) / iw, (H * box) / ih);
+        cw = iw * fit;
+        ch = ih * fit;
+      } else if (st.cardShape === "square") {
+        cw = ch = Math.min(W, H) * box;
+      } else {
+        cw = W * box;
+        ch = H * box;
+      }
+      const cover = Math.max(cw / iw, ch / ih);
       const rad = (Math.min(cw, ch) * st.cardRadius) / 100;
       g.save();
       g.translate(W / 2 + dx, H / 2 + dy);
@@ -507,7 +520,7 @@ export class Visualizer {
       g.fill();
       g.shadowColor = "transparent";
       g.clip();
-      g.drawImage(img, -cw / 2, -ch / 2, cw, ch);
+      g.drawImage(img, (-iw * cover) / 2, (-ih * cover) / 2, iw * cover, ih * cover);
       g.restore();
     } else {
       g.save();
