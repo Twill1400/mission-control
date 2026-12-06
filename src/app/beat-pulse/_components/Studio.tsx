@@ -13,13 +13,15 @@ import {
   type MilkdropStatus,
   type Settings,
   type Source,
-  type SpectrumMode,
 } from "@/lib/beat-pulse/engine";
+import type { SpectrumSettings } from "@/lib/beat-pulse/spectrum";
+import SpectrumPanel from "./SpectrumPanel";
 import { parseLrc, stringifyLrc } from "@/lib/beat-pulse/lyrics";
 import {
   BUILT_INS,
   DEFAULTS,
   cleanName,
+  copyName,
   loadLast,
   loadUserPresets,
   presetFromJson,
@@ -99,6 +101,10 @@ export default function Studio() {
   const [status, setStatus] = useState("Add an image or video and a song, then press play.");
 
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setSettings((s) => ({ ...s, [k]: v }));
+  const patchSpec = useCallback(
+    (p: Partial<SpectrumSettings>) => setSettings((s) => ({ ...s, spec: { ...s.spec, ...p } })),
+    [],
+  );
 
   // Remember the current look between visits.
   useEffect(() => {
@@ -130,6 +136,22 @@ export default function Studio() {
     setPresetName(name);
     setNewName("");
     setPresetMsg(replaced ? `Updated “${name}”.` : `Saved “${name}”.`);
+  }
+
+  /** Saves the current look as a new one of your own, named "… copy". */
+  function duplicateLook() {
+    const taken = (n: string) => allPresets.some((x) => x.name.toLowerCase() === n.toLowerCase());
+    const name = copyName(presetName, taken);
+    storeUserPresets([...userPresets, { name, settings }]);
+    setPresetName(name);
+    setPresetMsg(`Made “${name}”.`);
+  }
+
+  /** Throws away edits and goes back to the look as it was saved. */
+  function revertLook() {
+    if (!current) return;
+    applyPreset(current);
+    setPresetMsg(`Back to “${current.name}” as saved.`);
   }
 
   function deletePreset(name: string) {
@@ -661,6 +683,17 @@ export default function Studio() {
               </button>
             </form>
             <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={duplicateLook} className="min-h-10 cursor-pointer rounded-[10px] border border-[#3A3E48] text-[13px] font-semibold">
+                Duplicate look
+              </button>
+              <button
+                type="button"
+                onClick={revertLook}
+                disabled={!current || !edited}
+                className="min-h-10 cursor-pointer rounded-[10px] border border-[#3A3E48] text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Undo edits
+              </button>
               <button type="button" onClick={exportPreset} className="min-h-10 cursor-pointer rounded-[10px] border border-[#3A3E48] text-[13px] font-semibold">
                 Export look
               </button>
@@ -916,20 +949,6 @@ export default function Studio() {
               </span>
               <input type="range" min={0} max={100} value={settings.vignette} onChange={(e) => set("vignette", +e.target.value)} className="h-7 w-full accent-[#FF6A3D]" />
             </label>
-            <label className="flex min-h-8 cursor-pointer items-center gap-2.5 text-sm">
-              <input type="checkbox" className="size-[18px] accent-[#FF6A3D]" checked={settings.dbColors} onChange={(e) => set("dbColors", e.target.checked)} />
-              dB colors on spectrum
-            </label>
-            <div className="flex flex-col gap-2">
-              <span className="text-sm">Spectrum</span>
-              <div className="grid grid-cols-4 gap-1.5">
-                {(["off", "bars", "mirror", "circle"] as SpectrumMode[]).map((m) => (
-                  <button key={m} type="button" aria-pressed={settings.spectrum === m} onClick={() => set("spectrum", m)} className={pill(settings.spectrum === m)}>
-                    {m[0].toUpperCase() + m.slice(1)}
-                  </button>
-                ))}
-              </div>
-            </div>
             <div className="flex flex-col gap-2 text-sm">
               <label className="flex items-center justify-between gap-2.5">
                 Background
@@ -940,6 +959,10 @@ export default function Studio() {
                 <input type="color" value={settings.accent} onChange={(e) => set("accent", e.target.value)} className="h-8 w-11 rounded-md border border-[#3A3E48] bg-transparent p-0" />
               </label>
             </div>
+          </div>
+
+          <div className="border-t border-[#2A2D35] pt-4">
+            <SpectrumPanel spec={settings.spec} patch={patchSpec} frame={[cw, ch]} accent={settings.accent} />
           </div>
 
           <div className="flex flex-col gap-2.5 border-t border-[#2A2D35] pt-4">

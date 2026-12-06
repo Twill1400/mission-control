@@ -3,8 +3,8 @@
 import type { LyricLine } from "./lyrics";
 import { MilkdropLayer } from "./milkdrop";
 import { PostFX } from "./postfx";
+import { SpectrumLayer, type SpecRange, type SpectrumSettings } from "./spectrum";
 
-export type SpectrumMode = "off" | "bars" | "mirror" | "circle";
 export type LyricPos = "top" | "middle" | "bottom";
 export type Source = "kick" | "snare" | "hats" | "volume";
 export type EffectId =
@@ -46,8 +46,7 @@ export type Settings = {
   mdOpacity: number; // 0–100
   mdCycle: number; // seconds between automatic preset changes, 0 = never
   mdBlend: number; // seconds to cross-fade between presets
-  dbColors: boolean;
-  spectrum: SpectrumMode;
+  spec: SpectrumSettings;
   bg: string;
   accent: string;
   showLyrics: boolean;
@@ -72,8 +71,6 @@ function sizeOf(v: Visual): [number, number] {
 type Particle = { x: number; y: number; vx: number; vy: number; life: number; decay: number; size: number };
 type Spring = { x: number; v: number };
 
-const BANDS = 48;
-const LEVEL = { low: "#3DDC84", mid: "#FFD23F", high: "#FF4D4D" };
 // Shortest gap between two hits of the same instrument.
 const MIN_GAP: Record<Source, number> = { kick: 240, snare: 180, hats: 90, volume: 300 };
 
@@ -81,13 +78,14 @@ const MIN_GAP: Record<Source, number> = { kick: 240, snare: 180, hats: 90, volum
 class Band {
   level = 0; // 0–1, loudness relative to recent peak
   hit = 0; // 0–1, jumps to 1 on a hit and fades over the release time
+  score = 0; // this frame's jump above the recent average, in standard deviations (0 = no onset)
   private buf: Float32Array<ArrayBuffer>;
   private hist: number[] = [];
   private prev = 0;
   private peak = 0.02;
   private lastHit = 0;
   constructor(
-    private an: AnalyserNode,
+    readonly an: AnalyserNode,
     private minGap: number,
   ) {
     this.buf = new Float32Array(an.fftSize);
@@ -101,6 +99,7 @@ class Band {
   /** Returns true on a new hit. */
   update(now: number, k: number, decay: number, playing: boolean): boolean {
     this.hit *= decay;
+    this.score = 0;
     if (!playing) {
       this.level *= 0.9;
       return false;
@@ -119,6 +118,7 @@ class Band {
     if (h.length > 50) h.shift();
     const rising = power > this.prev;
     this.prev = power;
+    if (h.length > 15 && rising && sd > 0 && power > mean * 1.2 && rms > this.peak * 0.25) this.score = (power - mean) / sd;
     if (
       h.length > 15 &&
       rising &&
@@ -159,7 +159,7 @@ export class Visualizer {
   private mdLoading = false;
   private mdChangedAt = 0;
   private freq = new Uint8Array(0);
-  private bands = new Float32Array(BANDS);
+  private spectrum = new SpectrumLayer();
   private inst: Partial<Record<Source, Band>> = {};
   private springs = Object.fromEntries(EFFECTS.map((e) => [e, { x: 0, v: 0 }])) as Record<EffectId, Spring>;
   private tiltDir = 1;
@@ -338,22 +338,7 @@ export class Visualizer {
   private analyse(W: number, H: number, dt: number) {
     const st = this.settings;
     const playing = !!this.an && !this.audio.paused;
-    if (playing && this.an && this.ac) {
-      this.an.getByteFrequencyData(this.freq);
-      const binHz = this.ac.sampleRate / this.an.fftSize;
-      for (let i = 0; i < BANDS; i++) {
-        const lo = 35 * Math.pow(14000 / 35, i / BANDS);
-        const hi = 35 * Math.pow(14000 / 35, (i + 1) / BANDS);
-        const a = Math.floor(lo / binHz);
-        const b = Math.max(a + 1, Math.floor(hi / binHz));
-        let s = 0;
-        for (let j = a; j < b; j++) s += this.freq[j];
-        const v = Math.pow(s / (b - a) / 255, 1.4) * (1 + (i / BANDS) * 0.8);
-        this.bands[i] += (v - this.bands[i]) * (v > this.bands[i] ? 0.6 : 0.18);
-      }
-    } else {
-      for (let i = 0; i < BANDS; i++) this.bands[i] *= 0.9;
-    }
+    if (playing && this.an) this.an.getByteFrequencyData(this.freq);
 
     // Instrument hits.
     const now = performance.now();
@@ -554,7 +539,22 @@ export class Visualizer {
       g.fillStyle = vg;
       g.fillRect(0, 0, W, H);
     }
-    this.drawSpectrum(g, W, H, M, sc);
+    const sp = st.spec;
+    this.spectrum.frame(g, sp, {
+      W,
+      H,
+      M,
+      dt,
+      now: performance.now(),
+      playing: !!this.an && !this.audio.paused,
+      freq: this.freq,
+      binHz: this.ac ? this.ac.sampleRate / (this.an?.fftSize ?? 2048) : 23.4,
+      wave: this.waveSource(sp.range),
+      score: this.inst[sp.beatSource]?.score ?? 0,
+      minGap: MIN_GAP[sp.beatSource],
+      release: st.release,
+      zoom: sc,
+    });
     if (st.effects.particles.amount > 0) this.drawParticles(g, W, H, M);
     const flash = this.fx("flash");
     if (flash > 0.01) {
@@ -635,55 +635,12 @@ export class Visualizer {
     g.globalCompositeOperation = "source-over";
   }
 
-  private drawSpectrum(g: CanvasRenderingContext2D, W: number, H: number, M: number, sc: number) {
-    const { spectrum: mode, dbColors: db, accent } = this.settings;
-    if (mode === "off") return;
-    const B = this.bands;
-    const N = B.length;
-    const lvl = (v: number) => (v < 0.55 ? LEVEL.low : v < 0.82 ? LEVEL.mid : LEVEL.high);
-    g.fillStyle = accent;
-    g.strokeStyle = accent;
-    g.globalAlpha = 0.92;
-    if (mode === "circle") {
-      const R = M * 0.3 * sc;
-      const L = M * 0.11;
-      const total = N * 2;
-      g.lineCap = "round";
-      g.lineWidth = Math.max(2, ((Math.PI * 2 * R) / total) * 0.55);
-      for (let i = 0; i < total; i++) {
-        const v = Math.min(1, B[i < N ? i : total - 1 - i]);
-        const a = -Math.PI / 2 + (i / total) * Math.PI * 2;
-        const len = 4 + v * L;
-        if (db) g.strokeStyle = lvl(v);
-        g.beginPath();
-        g.moveTo(W / 2 + Math.cos(a) * R, H / 2 + Math.sin(a) * R);
-        g.lineTo(W / 2 + Math.cos(a) * (R + len), H / 2 + Math.sin(a) * (R + len));
-        g.stroke();
-      }
-    } else {
-      const total = mode === "mirror" ? N * 2 : N;
-      const pad = W * 0.06;
-      const slot = (W - pad * 2) / total;
-      const bw = slot * 0.62;
-      const base = H - M * 0.05;
-      const maxH = M * 0.13;
-      if (db) {
-        const gr = g.createLinearGradient(0, base, 0, base - maxH);
-        gr.addColorStop(0, LEVEL.low);
-        gr.addColorStop(0.55, LEVEL.low);
-        gr.addColorStop(0.7, LEVEL.mid);
-        gr.addColorStop(0.85, LEVEL.mid);
-        gr.addColorStop(0.95, LEVEL.high);
-        gr.addColorStop(1, LEVEL.high);
-        g.fillStyle = gr;
-      }
-      for (let i = 0; i < total; i++) {
-        const idx = mode === "mirror" ? (i < N ? N - 1 - i : i - N) : i;
-        const h = Math.max(M * 0.005, Math.min(1, B[idx]) * maxH);
-        g.fillRect(pad + i * slot + (slot - bw) / 2, base - h, bw, h);
-      }
-    }
-    g.globalAlpha = 1;
+  /** Time-domain source for the waveform modes: the whole mix or one filtered band. */
+  private waveSource(range: SpecRange): AnalyserNode | null {
+    if (range === "bass") return this.inst.kick?.an ?? null;
+    if (range === "mids") return this.inst.snare?.an ?? null;
+    if (range === "treble") return this.inst.hats?.an ?? null;
+    return this.an;
   }
 
   private drawLyrics(g: CanvasRenderingContext2D, W: number, H: number, M: number, zoom: number) {
@@ -720,8 +677,7 @@ export class Visualizer {
     let cy = H / 2;
     if (st.lyricPos === "top") cy = M * 0.08 + bh / 2;
     if (st.lyricPos === "bottom") {
-      const barsOn = st.spectrum === "bars" || st.spectrum === "mirror";
-      cy = H - (barsOn ? M * 0.21 : M * 0.08) - bh / 2;
+      cy = H - (SpectrumLayer.coversBottom(st.spec) ? M * 0.08 + (st.spec.height / 100) * M + M * 0.04 : M * 0.08) - bh / 2;
     }
     const s = 1 + 0.08 * Math.max(0, zoom);
     g.save();

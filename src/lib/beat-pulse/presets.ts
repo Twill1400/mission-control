@@ -2,6 +2,7 @@
 // and exporting / importing them as .json files. Anything loaded from storage
 // or a file goes through normalizeSettings, so a bad value can't break the page.
 import { EFFECTS, SOURCES, type EffectId, type EffectSetting, type Settings } from "./engine";
+import { DEFAULT_SPEC, normalizeSpec, withMode, type SpectrumSettings } from "./spectrum";
 
 export type Preset = { name: string; settings: Settings };
 export type BuiltIn = Preset & { description: string };
@@ -38,8 +39,7 @@ export const DEFAULTS: Settings = {
   mdOpacity: 85,
   mdCycle: 0,
   mdBlend: 2.5,
-  dbColors: true,
-  spectrum: "bars",
+  spec: DEFAULT_SPEC,
   bg: "#0E0F12",
   accent: "#FF6A3D",
   showLyrics: true,
@@ -47,10 +47,20 @@ export const DEFAULTS: Settings = {
   lyricSize: 5.5,
 };
 
-type Overrides = Partial<Omit<Settings, "effects">> & { effects?: Partial<Record<EffectId, EffectSetting>> };
+type Overrides = Partial<Omit<Settings, "effects" | "spec">> & {
+  effects?: Partial<Record<EffectId, EffectSetting>>;
+  spec?: Partial<SpectrumSettings>;
+};
 
 function make(o: Overrides): Settings {
-  return { ...DEFAULTS, ...o, effects: { ...DEFAULTS.effects, ...o.effects } };
+  const { spec, ...rest } = o;
+  const base = spec?.mode ? withMode(DEFAULT_SPEC, spec.mode) : DEFAULT_SPEC;
+  return {
+    ...DEFAULTS,
+    ...rest,
+    effects: { ...DEFAULTS.effects, ...o.effects },
+    spec: { ...base, color1: rest.accent ?? base.color1, ...spec },
+  };
 }
 
 const off = (source: EffectSetting["source"] = "kick"): EffectSetting => ({ amount: 0, source });
@@ -108,7 +118,7 @@ export const BUILT_INS: BuiltIn[] = [
       bgBlur: 80,
       bgDim: 25,
       bgDrift: 80,
-      spectrum: "mirror",
+      spec: { mode: "mirror" },
       accent: "#7FD1FF",
     }),
   },
@@ -134,7 +144,7 @@ export const BUILT_INS: BuiltIn[] = [
       },
       grain: 35,
       layout: "fill",
-      spectrum: "off",
+      spec: { on: false },
       accent: "#39FF88",
     }),
   },
@@ -160,7 +170,7 @@ export const BUILT_INS: BuiltIn[] = [
       },
       cardSize: 52,
       cardRadius: 50,
-      spectrum: "circle",
+      spec: { mode: "circle", glow: 45, beatScale: 25 },
       accent: "#FF3DCB",
     }),
   },
@@ -187,7 +197,7 @@ export const BUILT_INS: BuiltIn[] = [
         glitch: off("hats"),
         blur: { amount: 25, source: "kick" },
       },
-      spectrum: "off",
+      spec: { on: false },
       accent: "#B07CFF",
     }),
   },
@@ -215,7 +225,7 @@ export const BUILT_INS: BuiltIn[] = [
       grain: 0,
       cardRadius: 3,
       bgDim: 50,
-      spectrum: "off",
+      spec: { on: false },
     }),
   },
   {
@@ -241,8 +251,7 @@ export const BUILT_INS: BuiltIn[] = [
       vignette: 80,
       grain: 60,
       bgDim: 45,
-      spectrum: "bars",
-      dbColors: false,
+      spec: { mode: "bars", colorMode: "solid" },
       accent: "#FFC46B",
     }),
   },
@@ -288,8 +297,7 @@ export function normalizeSettings(raw: unknown): Settings {
     mdOpacity: num(r.mdOpacity, 0, 100, D.mdOpacity),
     mdCycle: num(r.mdCycle, 0, 120, D.mdCycle),
     mdBlend: num(r.mdBlend, 0, 10, D.mdBlend),
-    dbColors: bool(r.dbColors, D.dbColors),
-    spectrum: pick(r.spectrum, ["off", "bars", "mirror", "circle"] as const, D.spectrum),
+    spec: normalizeSpec(r.spec, { spectrum: r.spectrum, dbColors: r.dbColors, accent: color(r.accent, D.accent) }),
     bg: color(r.bg, D.bg),
     accent: color(r.accent, D.accent),
     showLyrics: bool(r.showLyrics, D.showLyrics),
@@ -364,4 +372,27 @@ export function presetFromJson(text: string, fallbackName: string): Preset {
   const r = raw as { app?: unknown; name?: unknown; settings?: unknown };
   if (!r || typeof r !== "object" || !r.settings) throw new Error("That file isn't a Beat Pulse preset.");
   return { name: cleanName(r.name) || cleanName(fallbackName) || "Imported", settings: normalizeSettings(r.settings) };
+}
+
+// ---- spectrum styles (just the spectrum, kept apart from whole looks) ----
+
+export type SpecPreset = { name: string; spec: SpectrumSettings };
+const SPEC_KEY = "beatPulse.spectrumPresets.v1";
+
+export function loadSpecPresets(): SpecPreset[] {
+  const r = read(SPEC_KEY);
+  if (!Array.isArray(r)) return [];
+  return r
+    .map((p) => ({ name: cleanName((p as SpecPreset)?.name), spec: normalizeSpec((p as SpecPreset)?.spec) }))
+    .filter((p) => p.name)
+    .slice(0, MAX_USER);
+}
+export const saveSpecPresets = (list: SpecPreset[]) => write(SPEC_KEY, list.slice(0, MAX_USER));
+
+/** "Name", "Name copy", "Name copy 2"… whichever is free. */
+export function copyName(name: string, taken: (n: string) => boolean) {
+  const base = cleanName(`${name.replace(/ copy( \d+)?$/, "")} copy`).slice(0, 34);
+  let n = base;
+  for (let i = 2; taken(n); i++) n = `${base} ${i}`;
+  return n;
 }
