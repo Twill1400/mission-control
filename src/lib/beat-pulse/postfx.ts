@@ -1,5 +1,6 @@
 // One WebGL pass over the finished 2D frame: glow (bloom), RGB split,
 // glitch, zoom (motion) blur and film grain. Falls back to a plain copy.
+// An optional overlay (the lyrics) is laid on top afterwards, untouched by any effect.
 
 export type PostParams = {
   glow: number; // 0–1.5
@@ -21,8 +22,9 @@ void main() {
 const FRAG = `
 precision mediump float;
 uniform sampler2D u_tex;
+uniform sampler2D u_over;
 uniform vec2 u_res;
-uniform float u_time, u_glow, u_rgb, u_glitch, u_blur, u_grain;
+uniform float u_time, u_glow, u_rgb, u_glitch, u_blur, u_grain, u_hasOver;
 varying vec2 v_uv;
 
 float rand(vec2 co) { return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -81,6 +83,12 @@ void main() {
     col += (rand(uv * u_res + fract(u_time) * 97.0) - 0.5) * 0.14 * u_grain;
   }
 
+  // Overlay, sampled at the untouched position: no effect reaches it.
+  if (u_hasOver > 0.5) {
+    vec4 over = texture2D(u_over, v_uv);
+    col = mix(col, over.rgb, over.a);
+  }
+
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -89,6 +97,7 @@ export class PostFX {
   private ctx2d: CanvasRenderingContext2D | null = null;
   private prog: WebGLProgram | null = null;
   private tex: WebGLTexture | null = null;
+  private overTex: WebGLTexture | null = null;
   private loc: Record<string, WebGLUniformLocation | null> = {};
 
   constructor(private out: HTMLCanvasElement) {
@@ -129,29 +138,43 @@ export class PostFX {
     const aPos = gl.getAttribLocation(prog, "a_pos");
     gl.enableVertexAttribArray(aPos);
     gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
-    this.tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    const texture = () => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      return t;
+    };
+    this.overTex = texture();
+    // Start with one clear pixel so the overlay slot is always valid.
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    this.tex = texture();
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    for (const n of ["u_tex", "u_res", "u_time", "u_glow", "u_rgb", "u_glitch", "u_blur", "u_grain"]) {
+    for (const n of ["u_tex", "u_over", "u_res", "u_time", "u_glow", "u_rgb", "u_glitch", "u_blur", "u_grain", "u_hasOver"]) {
       this.loc[n] = gl.getUniformLocation(prog, n);
     }
     this.prog = prog;
     return true;
   }
 
-  render(src: HTMLCanvasElement, p: PostParams) {
+  render(src: HTMLCanvasElement, p: PostParams, overlay: HTMLCanvasElement | null = null) {
     const W = this.out.width;
     const H = this.out.height;
     const gl = this.gl;
     if (!gl || !this.prog) {
       this.ctx2d?.drawImage(src, 0, 0, W, H);
+      if (overlay) this.ctx2d?.drawImage(overlay, 0, 0, W, H);
       return;
     }
     gl.viewport(0, 0, W, H);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.overTex);
+    if (overlay) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, overlay);
+    gl.uniform1i(this.loc.u_over, 1);
+    gl.uniform1f(this.loc.u_hasOver, overlay ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
     gl.uniform1i(this.loc.u_tex, 0);

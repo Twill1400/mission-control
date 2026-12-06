@@ -148,6 +148,7 @@ export class Visualizer {
 
   private canvas: HTMLCanvasElement; // visible output (WebGL)
   private frame: HTMLCanvasElement; // 2D frame before post effects
+  private overlay = document.createElement("canvas"); // lyrics, laid on after the effects so nothing distorts them
   private post: PostFX;
   private bgCache: { key: string; canvas: HTMLCanvasElement } | null = null;
   private audio: HTMLAudioElement;
@@ -565,7 +566,17 @@ export class Visualizer {
       g.globalAlpha = 1;
       g.globalCompositeOperation = "source-over";
     }
-    this.drawLyrics(g, W, H, M, zoom);
+    const o = this.overlay;
+    if (o.width !== W || o.height !== H) {
+      o.width = W;
+      o.height = H;
+    }
+    const og = o.getContext("2d");
+    let lyricsOn = false;
+    if (og) {
+      og.clearRect(0, 0, W, H);
+      lyricsOn = this.drawLyrics(og, W, H, M);
+    }
 
     const pos = (id: EffectId) => Math.max(0, this.fx(id));
     const glowAmt = (st.effects.glow.amount / 100) * (st.master / 100);
@@ -576,7 +587,7 @@ export class Visualizer {
       blur: pos("blur"),
       grain: st.grain / 100,
       time: ts,
-    });
+    }, lyricsOn ? o : null);
   }
 
   private burst(W: number, H: number) {
@@ -643,9 +654,10 @@ export class Visualizer {
     return this.an;
   }
 
-  private drawLyrics(g: CanvasRenderingContext2D, W: number, H: number, M: number, zoom: number) {
+  /** Draws the current lyric line. Returns false when there's nothing to show. */
+  private drawLyrics(g: CanvasRenderingContext2D, W: number, H: number, M: number): boolean {
     const st = this.settings;
-    if (!st.showLyrics) return;
+    if (!st.showLyrics) return false;
     const now = this.audio.currentTime;
     const timed = this.lines.filter((l) => l.t != null && l.text).sort((a, b) => a.t! - b.t!);
     let k = -1;
@@ -653,9 +665,9 @@ export class Visualizer {
       if (timed[i].t! <= now) k = i;
       else break;
     }
-    if (k < 0) return;
+    if (k < 0) return false;
     const cur = timed[k];
-    if (!timed[k + 1] && now - cur.t! > 6) return;
+    if (!timed[k + 1] && now - cur.t! > 6) return false;
 
     const fs = Math.round((M * st.lyricSize) / 100);
     const lh = fs * 1.22;
@@ -679,10 +691,8 @@ export class Visualizer {
     if (st.lyricPos === "bottom") {
       cy = H - (SpectrumLayer.coversBottom(st.spec) ? M * 0.08 + (st.spec.height / 100) * M + M * 0.04 : M * 0.08) - bh / 2;
     }
-    const s = 1 + 0.08 * Math.max(0, zoom);
     g.save();
     g.translate(W / 2, cy);
-    g.scale(s, s);
     g.globalAlpha = Math.min(1, (now - cur.t!) / 0.15);
     g.fillStyle = "rgba(0,0,0,0.62)";
     g.beginPath();
@@ -694,5 +704,6 @@ export class Visualizer {
     rows.forEach((r, i) => g.fillText(r, 0, -bh / 2 + pad * 0.7 + lh * (i + 0.5)));
     g.restore();
     g.globalAlpha = 1;
+    return true;
   }
 }
