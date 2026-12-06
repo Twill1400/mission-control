@@ -154,6 +154,8 @@ export class Visualizer {
   private audio: HTMLAudioElement;
   private ac: AudioContext | null = null;
   private an: AnalyserNode | null = null;
+  private monitor: GainNode | null = null; // speaker level only; analysis and recording don't pass through it
+  private monitorLevel = 1;
   private dest: MediaStreamAudioDestinationNode | null = null;
   private src: MediaElementAudioSourceNode | null = null;
   private md: MilkdropLayer | null = null;
@@ -191,6 +193,12 @@ export class Visualizer {
     this.ac?.close();
   }
 
+  /** How loud the song plays through the speakers, 0–1. Recordings are not affected. */
+  setMonitorLevel(v: number) {
+    this.monitorLevel = Math.max(0, Math.min(1, v));
+    if (this.monitor && this.ac) this.monitor.gain.setTargetAtTime(this.monitorLevel, this.ac.currentTime, 0.02);
+  }
+
   /** Must run from a user gesture (play / record) the first time. */
   ensureAudio() {
     this.buildGraph();
@@ -206,7 +214,11 @@ export class Visualizer {
       an.fftSize = 2048;
       an.smoothingTimeConstant = 0.5;
       src.connect(an);
-      an.connect(ac.destination);
+      const monitor = ac.createGain();
+      monitor.gain.value = this.monitorLevel;
+      an.connect(monitor);
+      monitor.connect(ac.destination);
+      this.monitor = monitor;
       this.dest = ac.createMediaStreamDestination();
       src.connect(this.dest);
       this.freq = new Uint8Array(an.frequencyBinCount);

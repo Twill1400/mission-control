@@ -16,6 +16,8 @@ import {
 } from "@/lib/beat-pulse/engine";
 import type { SpectrumSettings } from "@/lib/beat-pulse/spectrum";
 import SpectrumPanel from "./SpectrumPanel";
+import Transport from "./Transport";
+import { ColorField, Hint, Icon, Param, Row, Section, Segmented, Switch, type IconName } from "./ui";
 import { parseLrc, stringifyLrc } from "@/lib/beat-pulse/lyrics";
 import {
   BUILT_INS,
@@ -56,18 +58,22 @@ const EFFECT_LABEL: Record<EffectId, string> = {
   glitch: "Glitch",
   blur: "Motion blur",
 };
+const SOURCE_SHORT: Record<Source, string> = { kick: "K", snare: "S", hats: "H", volume: "V" };
+const EFFECT_TIP: Record<EffectId, string> = {
+  zoom: "Punches in on each hit",
+  breathe: "Slow swell that follows the music",
+  tilt: "Tips left and right on each hit",
+  shake: "Camera shake",
+  flash: "Flashes the frame in the effect colour",
+  particles: "Sparks that burst out on each hit",
+  glow: "Bright parts bleed light",
+  rgb: "Splits red, green and blue apart",
+  glitch: "Digital tears across the frame",
+  blur: "Zoom blur toward the centre",
+};
+type NumSettingKey = { [K in keyof Settings]: Settings[K] extends number ? K : never }[keyof Settings];
 const MOTION_FX = EFFECTS.slice(0, 6);
 const LOOK_FX = EFFECTS.slice(6);
-
-const display = { fontFamily: "var(--font-bp-display), var(--font-bp-body), sans-serif" };
-const h2 = "m-0 text-[13px] font-medium uppercase tracking-[0.08em] text-[#A3A7B0]";
-const card = "flex flex-col gap-4 rounded-2xl border border-[#2A2D35] bg-[#17191E] p-5";
-const pill = (on: boolean) =>
-  `min-h-11 cursor-pointer rounded-[10px] border text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
-    on ? "border-[#F3F1EC] bg-[#F3F1EC] text-[#0E0F12]" : "border-[#3A3E48] bg-transparent text-[#F3F1EC]"
-  }`;
-const fileBox =
-  "relative flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border border-dashed border-[#3A3E48] px-3.5 py-3 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#FF6A3D]";
 
 function baseName(name: string) {
   return name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_-]+/g, "-") || "beat-pulse";
@@ -360,166 +366,651 @@ export default function Studio() {
     audioRef.current?.pause();
   }
 
-  const fxRows = (title: string, ids: EffectId[]) => (
-            <div className="flex flex-col gap-1">
-              <div className="grid grid-cols-[1fr_96px] gap-2 text-xs text-[#A3A7B0]">
-                <span>{title}</span>
-                <span>Reacts to</span>
-              </div>
-              {ids.map((id) => {
-                const fx = settings.effects[id];
-                return (
-                  <div key={id} className="grid grid-cols-[1fr_96px] items-center gap-2 border-b border-[#2A2D35] py-2 last:border-b-0">
-                    <label className="flex flex-col gap-0.5 text-sm">
-                      <span className="flex justify-between">
-                        {EFFECT_LABEL[id]}
-                        <span className="text-[#A3A7B0]">{fx.amount ? fx.amount : "Off"}</span>
-                      </span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={fx.amount}
-                        onChange={(e) => setFx(id, { amount: +e.target.value })}
-                        className="h-7 w-full accent-[#FF6A3D]"
-                      />
-                    </label>
-                    <label className="sr-only" htmlFor={`src-${id}`}>
-                      {EFFECT_LABEL[id]} reacts to
-                    </label>
-                    <select
-                      id={`src-${id}`}
-                      value={fx.source}
-                      onChange={(e) => setFx(id, { source: e.target.value as Source })}
-                      className="min-h-10 rounded-lg border border-[#3A3E48] bg-[#0E0F12] px-2 text-[13px] text-[#F3F1EC]"
-                    >
-                      {SOURCES.map((src) => (
-                        <option key={src} value={src}>
-                          {SOURCE_LABEL[src]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                );
-              })}
-            </div>
-  );
+  // ---- workspace layout (panel sizes, which panels are open), remembered between visits ----
+  const [ui, setUi] = useState<UiPrefs>(loadUi);
+  const patchUi = useCallback((p: Partial<UiPrefs>) => setUi((u) => ({ ...u, ...p })), []);
+  useEffect(() => {
+    try {
+      localStorage.setItem(UI_KEY, JSON.stringify(ui));
+    } catch {
+      // Layout just won't be remembered.
+    }
+  }, [ui]);
+  const setLevel = useCallback((v: number) => visRef.current?.setMonitorLevel(v), []);
+
+  // Space plays and pauses, unless you're typing or pressing a button.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target instanceof Element ? e.target : null;
+      if (el?.closest("input, textarea, select, button, [contenteditable=true], [role=switch], a")) return;
+      const a = audioRef.current;
+      if (!a || !a.src) return;
+      e.preventDefault();
+      if (a.paused) void a.play().catch(() => {});
+      else a.pause();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const fxRows = (ids: EffectId[]) =>
+    ids.map((id) => {
+      const fx = settings.effects[id];
+      return (
+        <div key={id} className="grid min-h-[26px] grid-cols-[minmax(0,1fr)_64px] items-center gap-1.5">
+          <Param
+            label={EFFECT_LABEL[id]}
+            tip={EFFECT_TIP[id]}
+            value={fx.amount}
+            min={0}
+            max={100}
+            def={DEFAULTS.effects[id].amount}
+            format={(v) => (v ? String(v) : "Off")}
+            onChange={(v) => setFx(id, { amount: v })}
+          />
+          <select
+            aria-label={`${EFFECT_LABEL[id]} reacts to`}
+            data-tip="What triggers it"
+            data-tip-align="end"
+            value={fx.source}
+            onChange={(e) => setFx(id, { source: e.target.value as Source })}
+            className="bp-field h-[22px] w-full px-1.5 text-[11.5px]"
+          >
+            {SOURCES.map((src) => (
+              <option key={src} value={src}>
+                {SOURCE_LABEL[src]}
+              </option>
+            ))}
+          </select>
+        </div>
+      );
+    });
 
   const ls = parseLrc(lyrics);
   const next = ls.find((l) => l.t == null && l.text);
-  const nextLine = !lyrics.trim() ? "Paste lyrics first" : next ? `Next: ${next.text}` : "All lines timed";
+  const nextLine = !lyrics.trim() ? "Paste lyrics first" : next ? next.text : "All lines timed";
   const [cw, ch] = DIMS[aspect];
   const recording = exp.phase === "recording";
+  const converting = exp.phase === "converting";
+  const timedCount = ls.filter((l) => l.t != null && l.text).length;
+
+  const settingParam = (k: NumSettingKey, label: string, min: number, max: number, step = 1, unit = "", tip?: string, format?: (v: number) => string) => (
+    <Param key={k} label={label} value={settings[k]} min={min} max={max} step={step} unit={unit} tip={tip} format={format} def={DEFAULTS[k]} onChange={(v) => set(k, v)} />
+  );
+  const offIfZero = (v: number) => (v ? String(v) : "Off");
+
+  const recordButton = (wide?: boolean) =>
+    recording ? (
+      <button type="button" onClick={stopRecording} className={`bp-btn ${wide ? "h-8 w-full" : ""}`} data-tip="Stop and make the MP4" data-tip-align="end">
+        <Icon name="stop" size={11} className="text-[var(--bp-rec)]" />
+        Stop
+      </button>
+    ) : (
+      <button
+        type="button"
+        onClick={startRecording}
+        disabled={converting || !song}
+        className={`bp-btn bp-btn-rec ${wide ? "h-8 w-full" : ""}`}
+        data-tip={!song ? "Add a song first" : "Plays the song from the start and records it"}
+        data-tip-align="end"
+      >
+        <Icon name="record" size={11} />
+        {converting ? "Making MP4…" : "Record"}
+      </button>
+    );
+
+  const visualPicker = (cls: string, text: React.ReactNode) => (
+    <label className={cls} data-tip={imageName ? `Image or video: ${imageName}` : "Add an image or video (JPG, PNG, MP4, MOV)"}>
+      <Icon name="image" size={13} className="shrink-0 text-[var(--bp-text-2)]" />
+      {text}
+      <input type="file" accept="image/*,video/*" onChange={onVisual} className="absolute size-px opacity-0" />
+    </label>
+  );
+  const songPicker = (cls: string, text: React.ReactNode) => (
+    <label className={cls} data-tip={song ? `Song: ${song.name}` : "Add a song (MP3, WAV, M4A, or a video's sound)"}>
+      <Icon name="music" size={13} className="shrink-0 text-[var(--bp-text-2)]" />
+      {text}
+      <input type="file" accept="audio/*,video/*" onChange={onSong} className="absolute size-px opacity-0" />
+    </label>
+  );
+
+  // ---- inspector tabs ----
+
+  const looksTab = (
+    <>
+      <div className="flex h-8 items-center justify-between gap-2 border-b border-[var(--bp-border)] px-3">
+        <span className="text-[var(--bp-text-3)]">Current look</span>
+        <span className="min-w-0 truncate font-medium">
+          {presetName}
+          {edited && <span className="ml-1.5 text-[var(--bp-warn)]">edited</span>}
+        </span>
+      </div>
+      <Section id="looks-builtin" title="Built-in looks">
+        <ul className="m-0 flex list-none flex-col gap-px p-0" role="list">
+          {BUILT_INS.map((p) => {
+            const on = p.name === presetName && !edited;
+            return (
+              <li key={p.name}>
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => applyPreset(p)}
+                  className={`flex h-[30px] w-full cursor-pointer items-center gap-2 rounded-[var(--bp-r)] border-0 px-2 text-left transition-colors ${
+                    on ? "bg-[var(--bp-accent-soft)] text-white" : "bg-transparent text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
+                  }`}
+                >
+                  <span className="w-3 shrink-0 text-[var(--bp-accent)]">{on && <Icon name="check" size={12} />}</span>
+                  <span className="shrink-0 font-medium">{p.name}</span>
+                  <span className="min-w-0 truncate text-[11px] text-[var(--bp-text-3)]">{p.description}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </Section>
+      <Section id="looks-user" title={`Your looks${userPresets.length ? ` (${userPresets.length})` : ""}`}>
+        {userPresets.length === 0 && <Hint>Looks you save or import appear here.</Hint>}
+        <ul className="m-0 flex list-none flex-col gap-px p-0" role="list">
+          {userPresets.map((p) => {
+            const on = p.name === presetName && !edited;
+            return (
+              <li key={p.name} className="group flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => applyPreset(p)}
+                  className={`flex h-[30px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[var(--bp-r)] border-0 px-2 text-left transition-colors ${
+                    on ? "bg-[var(--bp-accent-soft)] text-white" : "bg-transparent text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
+                  }`}
+                >
+                  <span className="w-3 shrink-0 text-[var(--bp-accent)]">{on && <Icon name="check" size={12} />}</span>
+                  <span className="truncate font-medium">{p.name}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Delete ${p.name}`}
+                  data-tip="Delete"
+                  data-tip-align="end"
+                  onClick={() => deletePreset(p.name)}
+                  className="bp-btn bp-btn-ghost bp-icon-btn opacity-60 group-hover:opacity-100"
+                >
+                  <Icon name="trash" size={13} />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </Section>
+      <Section id="looks-save" title="Save and share">
+        <form
+          className="flex gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            savePreset();
+          }}
+        >
+          <label className="sr-only" htmlFor="preset-name">
+            Name for this look
+          </label>
+          <input
+            id="preset-name"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            maxLength={40}
+            placeholder="Name this look"
+            className="bp-field h-7 flex-1"
+          />
+          <button type="submit" className="bp-btn bp-btn-primary" data-tip="Save the current settings as a look" data-tip-align="end">
+            Save
+          </button>
+        </form>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button type="button" onClick={duplicateLook} className="bp-btn" data-tip="Save a copy of the current look">
+            <Icon name="copy" size={13} />
+            Duplicate
+          </button>
+          <button type="button" onClick={revertLook} disabled={!current || !edited} className="bp-btn" data-tip="Go back to the look as it was saved">
+            <Icon name="undo" size={13} />
+            Undo edits
+          </button>
+          <button type="button" onClick={exportPreset} className="bp-btn" data-tip="Download this look as a .json file">
+            <Icon name="download" size={13} />
+            Export
+          </button>
+          <label className="bp-btn relative" data-tip="Load a look from a .json file">
+            <Icon name="upload" size={13} />
+            Import
+            <input type="file" accept=".json,application/json" onChange={importPreset} className="absolute size-px opacity-0" />
+          </label>
+        </div>
+        {presetMsg && (
+          <p className="m-0 text-[11.5px] text-[var(--bp-text-2)]" aria-live="polite">
+            {presetMsg}
+          </p>
+        )}
+      </Section>
+    </>
+  );
+
+  const sceneTab = (
+    <>
+      <Section id="scene-media" title="Media">
+        {visualPicker(
+          "bp-btn relative h-8 justify-start",
+          <span className="min-w-0 truncate">{imageName || "Add image or video…"}</span>,
+        )}
+        {songPicker("bp-btn relative h-8 justify-start", <span className="min-w-0 truncate">{song?.name || "Add song…"}</span>)}
+        <Hint>Adding a song finds its lyrics automatically.</Hint>
+      </Section>
+      <Section id="scene-layout" title="Layout">
+        <Row label="Layout">
+          <Segmented
+            label="Layout"
+            value={settings.layout}
+            options={[
+              ["card", "Card on blur", "Your image floats over a blurred copy of itself"],
+              ["fill", "Full frame", "Your image fills the whole frame"],
+            ] as const}
+            onChange={(v: Layout) => set("layout", v)}
+          />
+        </Row>
+        {settings.layout === "card" && (
+          <>
+            <Row label="Card shape">
+              <Segmented
+                label="Card shape"
+                value={settings.cardShape}
+                options={[
+                  ["frame", `Match ${aspect}`, "Same shape as the video; the picture is cropped to fill it"],
+                  ["square", "Square"],
+                  ["image", "Image", "Keeps the picture's own shape, uncropped"],
+                ] as const}
+                onChange={(v: CardShape) => set("cardShape", v)}
+              />
+            </Row>
+            {settingParam("cardSize", "Card size", 30, 95, 1, "%")}
+            {settingParam("cardRadius", "Rounding", 0, 50, 1, "", "Corner rounding of the card")}
+          </>
+        )}
+      </Section>
+      <Section id="scene-bg" title="Background">
+        <Row label="Colour" tip="Shown behind everything, and around a full-frame image">
+          <ColorField label="Background colour" value={settings.bg} onChange={(v) => set("bg", v)} />
+        </Row>
+        {settings.layout === "card" ? (
+          <>
+            {settingParam("bgBlur", "Blur", 0, 100, 1, "", "How blurred the copy behind the card is")}
+            {settingParam("bgDim", "Darkness", 0, 90, 1, "", "Darkens the background so the card stands out")}
+            {settingParam("bgDrift", "Drift", 0, 100, 1, "", "Slow movement of the background")}
+          </>
+        ) : (
+          <Hint>Blur, darkness and drift apply to the Card on blur layout.</Hint>
+        )}
+      </Section>
+      <Section
+        id="scene-md"
+        title="MilkDrop"
+        actions={<Switch checked={settings.md} onChange={(v) => set("md", v)} label="MilkDrop background" />}
+      >
+        <Hint tone={settings.md && mdStatus.state === "error" ? "error" : undefined}>
+          {!settings.md && "Classic trippy visuals that react to the song, behind your image (or over it in Full frame)."}
+          {settings.md && mdStatus.state !== "ready" && mdStatus.state !== "error" && "Loading MilkDrop…"}
+          {settings.md && mdStatus.state === "error" && mdStatus.message}
+          {settings.md && mdStatus.state === "ready" && `${mdStatus.names.length} presets. They react most once the song is playing.`}
+        </Hint>
+        {settings.md && mdStatus.state === "ready" && (
+          <>
+            <Row label="Preset" htmlFor="md-preset">
+              <div className="flex gap-1">
+                <select
+                  id="md-preset"
+                  value={mdStatus.names.includes(settings.mdPreset) ? settings.mdPreset : mdStatus.names[0]}
+                  onChange={(e) => set("mdPreset", e.target.value)}
+                  className="bp-field h-[26px] w-full"
+                >
+                  {mdStatus.names.map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </Row>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ["Previous", -1, "prev"],
+                  ["Random", 0, "shuffle"],
+                  ["Next", 1, "next"],
+                ] as const
+              ).map(([label, step, icon]) => (
+                <button
+                  key={label}
+                  type="button"
+                  className="bp-btn"
+                  onClick={() => {
+                    const names = mdStatus.names;
+                    const i = Math.max(0, names.indexOf(settings.mdPreset));
+                    const next =
+                      step === 0 ? names[Math.floor(Math.random() * names.length)] : names[(i + step + names.length) % names.length];
+                    set("mdPreset", next);
+                  }}
+                >
+                  <Icon name={icon} size={12} />
+                  {label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {settings.md && (
+          <>
+            {settingParam("mdOpacity", "Strength", 0, 100, 1)}
+            {settingParam("mdCycle", "Change every", 0, 120, 5, " s", "Switch to a random preset this often", (v) => (v === 0 ? "Never" : `${v} s`))}
+            {settingParam("mdBlend", "Cross-fade", 0, 10, 0.5, " s", "How long the switch between presets takes")}
+          </>
+        )}
+      </Section>
+    </>
+  );
+
+  const motionTab = (
+    <>
+      <Section id="motion-pulse" title="Pulse">
+        {settingParam("master", "Master", 0, 150, 1, "%", "Scales every effect at once")}
+        {settingParam("sensitivity", "Hit sensitivity", 0, 100, 1, "", "Higher catches softer drum hits")}
+      </Section>
+      <Section id="motion-feel" title="Feel">
+        {settingParam("snap", "Snap", 0, 100, 1, "", "How fast effects hit their peak")}
+        {settingParam("release", "Release", 60, 1000, 10, " ms", "How long a hit takes to fade")}
+        {settingParam("bounce", "Bounce", 0, 100, 1, "", "How much effects overshoot and wobble")}
+      </Section>
+      <Section id="motion-fx" title="Motion effects">
+        <div className="grid grid-cols-[minmax(0,1fr)_64px] gap-1.5 text-[10.5px] text-[var(--bp-text-3)]">
+          <span>Amount</span>
+          <span>Reacts to</span>
+        </div>
+        {fxRows(MOTION_FX)}
+      </Section>
+    </>
+  );
+
+  const effectsTab = (
+    <>
+      <Section id="fx-look" title="Look effects">
+        <div className="grid grid-cols-[minmax(0,1fr)_64px] gap-1.5 text-[10.5px] text-[var(--bp-text-3)]">
+          <span>Amount</span>
+          <span>Reacts to</span>
+        </div>
+        {fxRows(LOOK_FX)}
+      </Section>
+      <Section id="fx-finish" title="Finish">
+        {settingParam("grain", "Film grain", 0, 100, 1, "", undefined, offIfZero)}
+        {settingParam("vignette", "Vignette", 0, 100, 1, "", "Darkens the corners", offIfZero)}
+        <Row label="Effect colour" tip="Colour of the flash and the particles">
+          <ColorField label="Effect colour" value={settings.accent} onChange={(v) => set("accent", v)} />
+        </Row>
+      </Section>
+    </>
+  );
+
+  const outputTab = (
+    <>
+      <Section id="out-record" title="Record">
+        <Row label="Format">
+          <Segmented
+            label="Format"
+            value={aspect}
+            disabled={recording}
+            options={[
+              ["1:1", "1:1", "Square, 1080 × 1080"],
+              ["9:16", "9:16", "Story, 1080 × 1920"],
+              ["16:9", "16:9", "Wide, 1920 × 1080"],
+            ] as const}
+            onChange={(v: Aspect) => setAspect(v)}
+          />
+        </Row>
+        {recording && <Hint>Format is locked while recording.</Hint>}
+        {recordButton(true)}
+        <Hint>Recording plays the song from the start in real time and stops when it ends. It is then turned into a standard MP4 on this Mac.</Hint>
+      </Section>
+      <Section id="out-file" title="Last export">
+        {!exp.url && <Hint>{converting ? "Making the MP4…" : "Nothing recorded yet."}</Hint>}
+        {exp.url && (exp.phase === "ready" || exp.phase === "error") && (
+          <>
+            <a href={exp.url} download={exp.name} className="bp-btn bp-btn-primary h-8 no-underline">
+              <Icon name="download" size={13} />
+              <span className="min-w-0 truncate">Download {exp.name}</span>
+            </a>
+            <Hint tone={exp.phase === "error" ? "error" : undefined}>{exp.msg}</Hint>
+            <video src={exp.url} controls playsInline className="max-h-[220px] w-full rounded-[var(--bp-r)] bg-black" />
+          </>
+        )}
+      </Section>
+    </>
+  );
+
+  const TABS: [TabId, string, IconName, React.ReactNode][] = [
+    ["looks", "Looks", "presets", looksTab],
+    ["scene", "Scene", "layers", sceneTab],
+    ["motion", "Motion", "motion", motionTab],
+    ["effects", "Effects", "sparkle", effectsTab],
+    ["spectrum", "Spectrum", "bars", <SpectrumPanel key="spec" spec={settings.spec} patch={patchSpec} frame={[cw, ch]} accent={settings.accent} />],
+    ["output", "Output", "film", outputTab],
+  ];
+
+  // ---- splitter dragging ----
+  function dragInspector(e: React.PointerEvent<HTMLDivElement>) {
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    el.dataset.dragging = "true";
+    const move = (ev: PointerEvent) => patchUi({ inspectorW: clampW(window.innerWidth - ev.clientX) });
+    const up = () => {
+      el.dataset.dragging = "false";
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+  }
+  function dragLyrics(e: React.PointerEvent<HTMLDivElement>) {
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    el.dataset.dragging = "true";
+    const startY = e.clientY;
+    const startH = ui.lyricsH;
+    const move = (ev: PointerEvent) => patchUi({ lyricsH: clampH(startH + (startY - ev.clientY)) });
+    const up = () => {
+      el.dataset.dragging = "false";
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+  }
 
   return (
-    <main className="mx-auto flex w-full max-w-[1240px] flex-col gap-6 px-6 pb-12 pt-8">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1.5">
-          <Link href="/" className="text-[13px] text-[#A3A7B0] hover:text-[#F3F1EC]">
-            ← Mission Control
+    <div className="bp-app flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden">
+      {/* ---- top bar ---- */}
+      <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--bp-border)] bg-[var(--bp-panel)] px-2.5 py-1.5">
+        <div className="flex items-center gap-1">
+          <Link href="/" className="bp-btn bp-btn-ghost bp-icon-btn" aria-label="Back to Mission Control" data-tip="Mission Control" data-tip-align="start">
+            <Icon name="back" size={14} />
           </Link>
-          <h1 className="m-0 text-[40px] font-bold tracking-[-0.02em]" style={display}>
+          <span className="flex items-center gap-2 pr-1 text-[13px] font-semibold tracking-[-0.01em]">
+            <span aria-hidden="true" className="flex h-4 items-end gap-[2px]">
+              {[8, 14, 10, 16].map((h, i) => (
+                <span key={i} className="w-[3px] rounded-[1px] bg-[var(--bp-accent)]" style={{ height: h }} />
+              ))}
+            </span>
             Beat Pulse
-          </h1>
-          <p className="m-0 text-[15px] text-[#A3A7B0]">
-            Add a song and an image or video. It pulses on every kick drum, lyrics fill in by themselves, and you export
-            an MP4.
-          </p>
-        </div>
-        <div className="flex items-center gap-5 text-[13px] text-[#A3A7B0]">
-          {SOURCES.map((src) => (
-            <span key={src} className="flex items-center gap-2">
-              {SOURCE_LABEL[src]}
-              <span
-                ref={(el) => {
-                  meterRefs.current[src] = el;
-                }}
-                className="inline-block size-3.5 rounded-full opacity-20"
-                style={{ background: settings.accent }}
-              />
-            </span>
-          ))}
-          <span className="flex items-baseline gap-1.5">
-            BPM
-            <span className="min-w-10 text-[22px] font-bold text-[#F3F1EC]" style={display}>
-              {bpm || "—"}
-            </span>
           </span>
+        </div>
+        <div className="hidden h-5 w-px bg-[var(--bp-border-strong)] sm:block" />
+        <div className="flex min-w-0 items-center gap-1.5">
+          {visualPicker("bp-btn relative max-w-[200px]", <span className="min-w-0 truncate">{imageName || "Image or video"}</span>)}
+          {songPicker("bp-btn relative max-w-[200px]", <span className="min-w-0 truncate">{song?.name || "Song"}</span>)}
+        </div>
+        <div className="w-[168px]">
+          <Segmented
+            label="Format"
+            value={aspect}
+            disabled={recording}
+            options={[
+              ["1:1", "1:1", recording ? "Locked while recording" : "Square, 1080 × 1080"],
+              ["9:16", "9:16", recording ? "Locked while recording" : "Story, 1080 × 1920"],
+              ["16:9", "16:9", recording ? "Locked while recording" : "Wide, 1920 × 1080"],
+            ] as const}
+            onChange={(v: Aspect) => setAspect(v)}
+          />
+        </div>
+        <div className="ml-auto flex items-center gap-3">
+          <div className="flex items-center gap-2.5" aria-label="Drum hits">
+            {SOURCES.map((src) => (
+              <span key={src} className="flex items-center gap-1.5 text-[11px] text-[var(--bp-text-3)]" data-tip={`${SOURCE_LABEL[src]} ${src === "volume" ? "level" : "hits"}`}>
+                <span
+                  ref={(el) => {
+                    meterRefs.current[src] = el;
+                  }}
+                  className="inline-block size-2 rounded-full bg-[var(--bp-ok)] opacity-20"
+                />
+                {SOURCE_SHORT[src]}
+              </span>
+            ))}
+          </div>
+          <div className="flex items-baseline gap-1 rounded-[var(--bp-r)] border border-[var(--bp-border)] bg-[var(--bp-field)] px-2 py-0.5" data-tip="Tempo, found from the kick drum">
+            <span className="bp-num min-w-[26px] text-right text-[13px] font-semibold">{bpm || "—"}</span>
+            <span className="text-[10px] font-semibold text-[var(--bp-text-3)]">BPM</span>
+          </div>
+          <div className="hidden h-5 w-px bg-[var(--bp-border-strong)] sm:block" />
+          <button
+            type="button"
+            className="bp-btn bp-btn-ghost bp-icon-btn max-lg:hidden"
+            aria-pressed={ui.lyricsOpen}
+            aria-label="Lyrics panel"
+            data-tip={ui.lyricsOpen ? "Hide lyrics panel" : "Show lyrics panel"}
+            onClick={() => patchUi({ lyricsOpen: !ui.lyricsOpen })}
+          >
+            <Icon name="panelBottom" size={15} />
+          </button>
+          <button
+            type="button"
+            className="bp-btn bp-btn-ghost bp-icon-btn max-lg:hidden"
+            aria-pressed={ui.inspectorOpen}
+            aria-label="Inspector panel"
+            data-tip={ui.inspectorOpen ? "Hide inspector" : "Show inspector"}
+            data-tip-align="end"
+            onClick={() => patchUi({ inspectorOpen: !ui.inspectorOpen })}
+          >
+            <Icon name="panelRight" size={15} />
+          </button>
+          {recordButton()}
         </div>
       </header>
 
-      <div className="flex flex-wrap items-start gap-6">
-        <section className="flex min-w-0 flex-[999_1_560px] flex-col gap-3">
-          <div className="flex h-[560px] items-center justify-center overflow-hidden rounded-2xl border border-[#2A2D35] bg-[#08090B] p-4">
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        {/* ---- work area: viewport, transport, lyrics ---- */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="bp-viewport relative flex min-h-[300px] flex-1 items-center justify-center overflow-hidden p-5 max-lg:h-[56vh] max-lg:flex-none">
             <canvas
               ref={canvasRef}
               width={cw}
               height={ch}
               role="img"
               aria-label="Visualizer preview"
-              className="block max-h-full max-w-full rounded-lg"
+              className="block max-h-full max-w-full shadow-[0_0_0_1px_var(--bp-border-strong),0_24px_64px_rgba(0,0,0,0.55)]"
             />
+            <div className="pointer-events-none absolute left-2.5 top-2.5 flex items-center gap-1.5">
+              <span className="bp-num rounded-[3px] bg-black/55 px-1.5 py-0.5 text-[10.5px] text-[var(--bp-text-2)]">
+                {cw} × {ch} · {aspect}
+              </span>
+            </div>
+            {(recording || converting) && (
+              <div className="pointer-events-none absolute right-2.5 top-2.5 flex items-center gap-1.5 rounded-[3px] bg-black/65 px-2 py-1 text-[10.5px] font-semibold tracking-[0.06em]">
+                {recording ? (
+                  <>
+                    <span className="bp-blink size-1.5 rounded-full bg-[var(--bp-rec)]" />
+                    REC
+                  </>
+                ) : (
+                  <>
+                    <span className="size-1.5 animate-pulse rounded-full bg-[var(--bp-warn)]" />
+                    MAKING MP4
+                  </>
+                )}
+              </div>
+            )}
+            {!song && !imageName && (
+              <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-[var(--bp-r-lg)] border border-[var(--bp-border-strong)] bg-[var(--bp-panel)]/95 p-1.5 shadow-lg">
+                {visualPicker("bp-btn relative", "Add image or video")}
+                {songPicker("bp-btn relative", "Add song")}
+              </div>
+            )}
           </div>
+
           <audio
             ref={audioRef}
             src={song?.url}
-            controls
-            className="h-11 w-full"
+            className="hidden"
             onPlay={() => visRef.current?.ensureAudio()}
             onEnded={stopRecording}
             onPause={() => {
               if (recRef.current) stopRecording();
             }}
           />
-          <p className="m-0 text-[13px] text-[#A3A7B0]" aria-live="polite">
-            {status}
-          </p>
+          <Transport audioRef={audioRef} hasSong={!!song} recording={recording} onLevel={setLevel} />
 
-          <div className={`${card} mt-2`}>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className={h2} style={display}>
+          {/* ---- lyrics dock ---- */}
+          {ui.lyricsOpen && (
+            <div
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Resize lyrics panel"
+              tabIndex={0}
+              className="bp-splitter h-px cursor-row-resize max-lg:hidden"
+              onPointerDown={dragLyrics}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowUp") patchUi({ lyricsH: clampH(ui.lyricsH + 16) });
+                if (e.key === "ArrowDown") patchUi({ lyricsH: clampH(ui.lyricsH - 16) });
+              }}
+            />
+          )}
+          <section
+            className={`flex shrink-0 flex-col bg-[var(--bp-panel)] ${ui.lyricsOpen ? "" : "border-t border-[var(--bp-border)]"}`}
+            aria-label="Lyrics"
+          >
+            <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1">
+              <button
+                type="button"
+                aria-expanded={ui.lyricsOpen}
+                onClick={() => patchUi({ lyricsOpen: !ui.lyricsOpen })}
+                className="flex h-6 cursor-pointer items-center gap-1.5 border-0 bg-transparent px-1 text-[11.5px] font-semibold text-[var(--bp-text)]"
+              >
+                <Icon name="chevron" size={11} className="bp-chevron text-[var(--bp-text-3)]" />
                 Lyrics
-              </h2>
-              <label className="flex items-center gap-2.5 text-sm">
-                <input
-                  type="checkbox"
-                  className="size-[18px] accent-[#FF6A3D]"
-                  checked={settings.showLyrics}
-                  onChange={(e) => set("showLyrics", e.target.checked)}
-                />
-                Show lyrics on video
-              </label>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 rounded-xl bg-[#0E0F12] px-3.5 py-3 text-sm" aria-live="polite">
-              {job.phase === "working" && (
-                <span className="inline-block size-2.5 animate-pulse rounded-full" style={{ background: settings.accent }} />
-              )}
-              <span className={`flex-1 ${job.phase === "error" ? "text-[#FF8A80]" : ""}`}>
-                {job.phase === "idle" && "Lyrics are found automatically when you add a song."}
-                {job.phase === "working" && `Listening for lyrics… ${elapsed}s (about a quarter of the song's length)`}
-                {(job.phase === "done" || job.phase === "error") && job.msg}
+                <span className="font-normal text-[var(--bp-text-3)]">{ls.length ? `${timedCount}/${ls.filter((l) => l.text).length} timed` : ""}</span>
+              </button>
+              <span className={`flex min-w-0 flex-1 items-center gap-1.5 text-[11.5px] ${job.phase === "error" ? "text-[#ff8a80]" : "text-[var(--bp-text-2)]"}`} aria-live="polite">
+                {job.phase === "working" && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-[var(--bp-accent)]" />}
+                <span className="truncate">
+                  {job.phase === "idle" && "Lyrics are found automatically when you add a song."}
+                  {job.phase === "working" && `Listening for lyrics… ${elapsed}s (about a quarter of the song's length)`}
+                  {(job.phase === "done" || job.phase === "error") && job.msg}
+                </span>
               </span>
-              <label className="flex items-center gap-2 text-[13px] text-[#A3A7B0]">
+              <label className="sr-only" htmlFor="lyrics-lang">
                 Language
-                <select
-                  value={language}
-                  onChange={(e) => setLanguage(e.target.value)}
-                  className="min-h-9 rounded-lg border border-[#3A3E48] bg-[#17191E] px-2 text-[#F3F1EC]"
-                >
-                  {LANGS.map(([v, l]) => (
-                    <option key={v} value={v}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
               </label>
+              <select id="lyrics-lang" value={language} onChange={(e) => setLanguage(e.target.value)} className="bp-field h-6 w-[92px] text-[11.5px]" data-tip="Language to listen for">
+                {LANGS.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
               {song && job.phase !== "working" && (
-                <button
-                  type="button"
-                  onClick={() => transcribe(song.file, language)}
-                  className="min-h-9 cursor-pointer rounded-lg border border-[#3A3E48] px-3 text-[13px] font-semibold"
-                >
+                <button type="button" onClick={() => transcribe(song.file, language)} className="bp-btn h-6 text-[11.5px]" data-tip="Run Whisper on the song again">
                   Find lyrics again
                 </button>
               )}
@@ -530,488 +1021,163 @@ export default function Studio() {
                     jobAbort.current?.abort();
                     setJob({ phase: "idle", msg: "" });
                   }}
-                  className="min-h-9 cursor-pointer rounded-lg border border-[#3A3E48] px-3 text-[13px] font-semibold"
+                  className="bp-btn h-6 text-[11.5px]"
                 >
                   Cancel
                 </button>
               )}
-            </div>
-
-            <label className="flex flex-col gap-1.5 text-sm">
-              Lyrics, one line each. Fix any misheard word here.
-              <textarea
-                rows={10}
-                value={lyrics}
-                onChange={(e) => setLyricsState(e.target.value)}
-                placeholder="Lyrics appear here after you add a song, or paste your own"
-                spellCheck={false}
-                className="w-full resize-y rounded-[10px] border border-[#3A3E48] bg-[#0E0F12] px-3 py-2.5 font-mono text-[13px] leading-[1.55] text-[#F3F1EC]"
-              />
-            </label>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={tapSync}
-                className="flex min-h-12 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl border bg-transparent px-3 py-1.5 text-sm font-semibold"
-                style={{ borderColor: settings.accent }}
-              >
-                Tap: next line starts now
-                <span className="max-w-full truncate text-xs font-normal text-[#A3A7B0]">{nextLine}</span>
-              </button>
-              <button
-                type="button"
-                onClick={resetSync}
-                className="min-h-12 cursor-pointer rounded-xl border border-[#3A3E48] bg-transparent text-sm font-semibold"
-              >
-                Reset timing and restart song
-              </button>
-            </div>
-            <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2">
-              <div className="grid grid-cols-3 gap-1.5">
-                {(["top", "middle", "bottom"] as LyricPos[]).map((p) => (
-                  <button key={p} type="button" aria-pressed={settings.lyricPos === p} onClick={() => set("lyricPos", p)} className={pill(settings.lyricPos === p)}>
-                    {p[0].toUpperCase() + p.slice(1)}
-                  </button>
-                ))}
-              </div>
-              <label className="flex flex-col gap-1 text-sm">
-                <span className="flex justify-between">
-                  Text size <span className="text-[#A3A7B0]">{settings.lyricSize}</span>
-                </span>
-                <input
-                  type="range"
-                  min={3}
-                  max={10}
-                  step={0.5}
-                  value={settings.lyricSize}
-                  onChange={(e) => set("lyricSize", +e.target.value)}
-                  className="h-7 w-full accent-[#FF6A3D]"
-                />
-              </label>
-            </div>
-          </div>
-        </section>
-
-        <aside className={`${card} min-w-0 flex-[1_1_320px] gap-5`}>
-          <div className="flex flex-col gap-3">
-            <div className="flex items-baseline justify-between gap-2">
-              <h2 className={h2} style={display}>
-                Presets
-              </h2>
-              <span className="truncate text-xs text-[#A3A7B0]">
-                Now: {presetName}
-                {edited ? " (edited)" : ""}
+              <span className="flex items-center gap-1.5 pl-1 text-[11.5px] text-[var(--bp-text-2)]">
+                On video
+                <Switch checked={settings.showLyrics} onChange={(v) => set("showLyrics", v)} label="Show lyrics on video" />
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              {BUILT_INS.map((p) => {
-                const on = p.name === presetName && !edited;
-                return (
+            {ui.lyricsOpen && (
+              <div
+                className="grid min-h-0 grid-cols-1 gap-2 px-2 pb-2 md:h-[var(--bp-lyr)] md:grid-cols-[minmax(0,1fr)_240px]"
+                style={{ "--bp-lyr": `${ui.lyricsH}px` } as React.CSSProperties}
+              >
+                <label className="flex min-h-0 flex-col">
+                  <span className="sr-only">Lyrics, one line each. Fix any misheard word here.</span>
+                  <textarea
+                    value={lyrics}
+                    onChange={(e) => setLyricsState(e.target.value)}
+                    placeholder={"Lyrics appear here after you add a song, or paste your own.\nOne line each. Fix any misheard word here."}
+                    spellCheck={false}
+                    className="bp-field bp-scroll h-[160px] min-h-[100px] w-full resize-none px-2.5 py-2 font-mono text-[12px] leading-[1.6] md:h-full"
+                  />
+                </label>
+                <div className="bp-scroll flex min-h-0 flex-col gap-2 md:overflow-y-auto">
                   <button
-                    key={p.name}
                     type="button"
-                    aria-pressed={on}
-                    title={p.description}
-                    onClick={() => applyPreset(p)}
-                    className={`flex min-h-11 cursor-pointer flex-col items-start justify-center rounded-[10px] border px-3 py-2 text-left ${
-                      on ? "border-[#F3F1EC] bg-[#F3F1EC] text-[#0E0F12]" : "border-[#3A3E48] bg-transparent text-[#F3F1EC]"
-                    }`}
+                    onClick={tapSync}
+                    className="bp-btn h-auto min-h-[44px] flex-col items-start gap-0.5 px-2.5 py-1.5 text-left"
+                    data-tip="Press as each line starts while the song plays"
+                    data-tip-align="end"
                   >
-                    <span className="text-[13px] font-semibold">{p.name}</span>
-                    <span className={`text-[11px] leading-tight ${on ? "text-[#3A3E48]" : "text-[#A3A7B0]"}`}>{p.description}</span>
+                    <span className="flex items-center gap-1.5 font-semibold">
+                      <Icon name="tap" size={13} />
+                      Tap: next line starts now
+                    </span>
+                    <span className="w-full truncate text-[11px] font-normal text-[var(--bp-text-3)]">{nextLine}</span>
                   </button>
-                );
-              })}
-            </div>
-
-            {userPresets.length > 0 && (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-xs text-[#A3A7B0]">Your looks</span>
-                {userPresets.map((p) => {
-                  const on = p.name === presetName && !edited;
-                  return (
-                    <div key={p.name} className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        aria-pressed={on}
-                        onClick={() => applyPreset(p)}
-                        className={`min-h-10 flex-1 cursor-pointer truncate rounded-[10px] border px-3 text-left text-[13px] font-semibold ${
-                          on ? "border-[#F3F1EC] bg-[#F3F1EC] text-[#0E0F12]" : "border-[#3A3E48] bg-transparent text-[#F3F1EC]"
-                        }`}
-                      >
-                        {p.name}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Delete ${p.name}`}
-                        onClick={() => deletePreset(p.name)}
-                        className="flex size-10 cursor-pointer items-center justify-center rounded-[10px] border border-[#3A3E48] text-[#A3A7B0] hover:text-[#F3F1EC]"
-                      >
-                        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M4 7h16" />
-                          <path d="M10 11v6M14 11v6" />
-                          <path d="M6 7l1 13h10l1-13" />
-                          <path d="M9 7V4h6v3" />
-                        </svg>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                savePreset();
-              }}
-            >
-              <label className="sr-only" htmlFor="preset-name">
-                Name for this look
-              </label>
-              <input
-                id="preset-name"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                maxLength={40}
-                placeholder="Name this look"
-                className="min-h-10 min-w-0 flex-1 rounded-[10px] border border-[#3A3E48] bg-[#0E0F12] px-3 text-sm text-[#F3F1EC]"
-              />
-              <button type="submit" className="min-h-10 cursor-pointer rounded-[10px] border-0 px-4 text-sm font-bold text-[#0E0F12]" style={{ background: settings.accent }}>
-                Save
-              </button>
-            </form>
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={duplicateLook} className="min-h-10 cursor-pointer rounded-[10px] border border-[#3A3E48] text-[13px] font-semibold">
-                Duplicate look
-              </button>
-              <button
-                type="button"
-                onClick={revertLook}
-                disabled={!current || !edited}
-                className="min-h-10 cursor-pointer rounded-[10px] border border-[#3A3E48] text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Undo edits
-              </button>
-              <button type="button" onClick={exportPreset} className="min-h-10 cursor-pointer rounded-[10px] border border-[#3A3E48] text-[13px] font-semibold">
-                Export look
-              </button>
-              <label className="relative flex min-h-10 cursor-pointer items-center justify-center rounded-[10px] border border-[#3A3E48] text-[13px] font-semibold focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[#FF6A3D]">
-                Import look
-                <input type="file" accept=".json,application/json" onChange={importPreset} className="absolute size-px opacity-0" />
-              </label>
-            </div>
-            {presetMsg && (
-              <p className="m-0 text-[13px] text-[#A3A7B0]" aria-live="polite">
-                {presetMsg}
-              </p>
-            )}
-          </div>
-
-          <div className="flex flex-col gap-2.5">
-            <h2 className={h2} style={display}>
-              Inputs
-            </h2>
-            <label className={fileBox}>
-              <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="3" />
-                <circle cx="9" cy="9" r="2" />
-                <path d="M21 15l-5-5L5 21" />
-              </svg>
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="text-[15px] font-semibold">Image or video</span>
-                <span className="truncate text-[13px] text-[#A3A7B0]">{imageName || "Choose a JPG, PNG, MP4 or MOV"}</span>
-              </span>
-              <input type="file" accept="image/*,video/*" onChange={onVisual} className="absolute size-px opacity-0" />
-            </label>
-            <label className={fileBox}>
-              <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M9 18V5l12-2v13" />
-                <circle cx="6" cy="18" r="3" />
-                <circle cx="18" cy="16" r="3" />
-              </svg>
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="text-[15px] font-semibold">Song</span>
-                <span className="truncate text-[13px] text-[#A3A7B0]">{song?.name || "Choose an MP3, WAV, M4A, or a video's sound"}</span>
-              </span>
-              <input type="file" accept="audio/*,video/*" onChange={onSong} className="absolute size-px opacity-0" />
-            </label>
-          </div>
-
-          <div className="flex flex-col gap-2.5">
-            <h2 className={h2} style={display}>
-              Format
-            </h2>
-            {recording && <p className="m-0 -mt-1 text-xs text-[#A3A7B0]">Locked while recording. Stop the recording to change it.</p>}
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  ["1:1", "Square"],
-                  ["9:16", "Story"],
-                  ["16:9", "Wide"],
-                ] as [Aspect, string][]
-              ).map(([id, name]) => (
-                <button key={id} type="button" aria-pressed={aspect === id} onClick={() => setAspect(id)} className={pill(aspect === id)} disabled={recording}>
-                  {name} {id}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-3">
-            <h2 className={h2} style={display}>
-              Layers
-            </h2>
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  ["card", "Card on blur"],
-                  ["fill", "Full frame"],
-                ] as [Layout, string][]
-              ).map(([id, name]) => (
-                <button key={id} type="button" aria-pressed={settings.layout === id} onClick={() => set("layout", id)} className={pill(settings.layout === id)}>
-                  {name}
-                </button>
-              ))}
-            </div>
-            {settings.layout === "card" && (
-              <div className="flex flex-col gap-1.5 text-sm">
-                <span>Card shape</span>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      ["frame", `Match ${aspect}`],
-                      ["square", "Square"],
-                      ["image", "Image's own"],
-                    ] as [CardShape, string][]
-                  ).map(([id, name]) => (
-                    <button key={id} type="button" aria-pressed={settings.cardShape === id} onClick={() => set("cardShape", id)} className={pill(settings.cardShape === id)}>
-                      {name}
-                    </button>
-                  ))}
+                  <button type="button" onClick={resetSync} className="bp-btn" data-tip="Clear every line's time and go back to the start" data-tip-align="end">
+                    <Icon name="reset" size={13} />
+                    Reset timing and restart
+                  </button>
+                  <Segmented
+                    label="Lyric position"
+                    value={settings.lyricPos}
+                    options={[
+                      ["top", "Top"],
+                      ["middle", "Middle"],
+                      ["bottom", "Bottom"],
+                    ] as const}
+                    onChange={(v: LyricPos) => set("lyricPos", v)}
+                  />
+                  <Param label="Text size" value={settings.lyricSize} min={3} max={10} step={0.5} def={DEFAULTS.lyricSize} onChange={(v) => set("lyricSize", v)} />
                 </div>
               </div>
             )}
-            {settings.layout === "card" &&
-              (
-                [
-                  ["cardSize", "Card size", 30, 95, "%"],
-                  ["cardRadius", "Corner rounding", 0, 50, ""],
-                  ["bgBlur", "Background blur", 0, 100, ""],
-                  ["bgDim", "Background darkness", 0, 90, ""],
-                  ["bgDrift", "Background drift", 0, 100, ""],
-                ] as const
-              ).map(([k, label, min, max, unit]) => (
-                <label key={k} className="flex flex-col gap-1 text-sm">
-                  <span className="flex justify-between">
-                    {label}
-                    <span className="text-[#A3A7B0]">
-                      {settings[k]}
-                      {unit}
-                    </span>
-                  </span>
-                  <input type="range" min={min} max={max} value={settings[k]} onChange={(e) => set(k, +e.target.value)} className="h-7 w-full accent-[#FF6A3D]" />
-                </label>
-              ))}
-            <div className="flex flex-col gap-3 rounded-xl bg-[#0E0F12] p-3.5">
-              <label className="flex min-h-8 cursor-pointer items-center gap-2.5 text-sm font-semibold">
-                <input type="checkbox" className="size-[18px] accent-[#FF6A3D]" checked={settings.md} onChange={(e) => set("md", e.target.checked)} />
-                MilkDrop background
-              </label>
-              <p className="m-0 text-xs leading-normal text-[#A3A7B0]" aria-live="polite">
-                {!settings.md && "Classic trippy visuals that react to the song, behind your image (or over it in Full frame)."}
-                {settings.md && mdStatus.state !== "ready" && mdStatus.state !== "error" && "Loading MilkDrop…"}
-                {settings.md && mdStatus.state === "error" && <span className="text-[#FF8A80]">{mdStatus.message}</span>}
-                {settings.md && mdStatus.state === "ready" && `${mdStatus.names.length} presets. They react most once the song is playing.`}
-              </p>
-              {settings.md && mdStatus.state === "ready" && (
-                <>
-                  <label className="flex flex-col gap-1 text-sm">
-                    Preset
-                    <select
-                      value={mdStatus.names.includes(settings.mdPreset) ? settings.mdPreset : mdStatus.names[0]}
-                      onChange={(e) => set("mdPreset", e.target.value)}
-                      className="min-h-10 w-full rounded-lg border border-[#3A3E48] bg-[#17191E] px-2 text-[13px] text-[#F3F1EC]"
-                    >
-                      {mdStatus.names.map((n) => (
-                        <option key={n} value={n}>
-                          {n}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        ["Previous", -1],
-                        ["Random", 0],
-                        ["Next", 1],
-                      ] as const
-                    ).map(([label, step]) => (
-                      <button
-                        key={label}
-                        type="button"
-                        onClick={() => {
-                          const names = mdStatus.names;
-                          const i = Math.max(0, names.indexOf(settings.mdPreset));
-                          const next =
-                            step === 0
-                              ? names[Math.floor(Math.random() * names.length)]
-                              : names[(i + step + names.length) % names.length];
-                          set("mdPreset", next);
-                        }}
-                        className="min-h-10 cursor-pointer rounded-[10px] border border-[#3A3E48] text-[13px] font-semibold"
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-              {settings.md &&
-                (
-                  [
-                    ["mdOpacity", "Strength", 0, 100, 1, ""],
-                    ["mdCycle", "Change preset every", 0, 120, 5, " s"],
-                    ["mdBlend", "Cross-fade", 0, 10, 0.5, " s"],
-                  ] as const
-                ).map(([k, label, min, max, step, unit]) => (
-                  <label key={k} className="flex flex-col gap-1 text-sm">
-                    <span className="flex justify-between">
-                      {label}
-                      <span className="text-[#A3A7B0]">
-                        {k === "mdCycle" && settings.mdCycle === 0 ? "Never" : `${settings[k]}${unit}`}
-                      </span>
-                    </span>
-                    <input type="range" min={min} max={max} step={step} value={settings[k]} onChange={(e) => set(k, +e.target.value)} className="h-7 w-full accent-[#FF6A3D]" />
-                  </label>
-                ))}
-            </div>
-          </div>
+          </section>
+        </div>
 
-          <div className="flex flex-col gap-3.5">
-            <h2 className={h2} style={display}>
-              Pulse
-            </h2>
-            {(
-              [
-                ["master", "Master intensity", 0, 150, 1, "%"],
-                ["sensitivity", "Hit sensitivity", 0, 100, 1, ""],
-              ] as const
-            ).map(([k, label, min, max, step, unit]) => (
-              <label key={k} className="flex flex-col gap-1 text-sm">
-                <span className="flex justify-between">
-                  {label}
-                  <span className="text-[#A3A7B0]">
-                    {settings[k]}
-                    {unit}
-                  </span>
-                </span>
-                <input type="range" min={min} max={max} step={step} value={settings[k]} onChange={(e) => set(k, +e.target.value)} className="h-7 w-full accent-[#FF6A3D]" />
-              </label>
-            ))}
-
-            <div className="flex flex-col gap-3 rounded-xl bg-[#0E0F12] p-3.5">
-              <span className="text-sm font-semibold">Motion feel</span>
-              {(
-                [
-                  ["snap", "Snap", 0, 100, 1, "", "How fast effects hit their peak"],
-                  ["release", "Release", 60, 1000, 10, " ms", "How long a hit takes to fade"],
-                  ["bounce", "Bounce", 0, 100, 1, "", "How much effects overshoot and wobble"],
-                ] as const
-              ).map(([k, label, min, max, step, unit, hint]) => (
-                <label key={k} className="flex flex-col gap-0.5 text-sm">
-                  <span className="flex justify-between">
-                    {label}
-                    <span className="text-[#A3A7B0]">
-                      {settings[k]}
-                      {unit}
-                    </span>
-                  </span>
-                  <span className="text-xs text-[#A3A7B0]">{hint}</span>
-                  <input type="range" min={min} max={max} step={step} value={settings[k]} onChange={(e) => set(k, +e.target.value)} className="h-7 w-full accent-[#FF6A3D]" />
-                </label>
-              ))}
-            </div>
-
-            {fxRows("Motion effects", MOTION_FX)}
-            {fxRows("Look effects", LOOK_FX)}
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="flex justify-between">
-                Film grain <span className="text-[#A3A7B0]">{settings.grain ? settings.grain : "Off"}</span>
-              </span>
-              <input type="range" min={0} max={100} value={settings.grain} onChange={(e) => set("grain", +e.target.value)} className="h-7 w-full accent-[#FF6A3D]" />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="flex justify-between">
-                Vignette <span className="text-[#A3A7B0]">{settings.vignette ? settings.vignette : "Off"}</span>
-              </span>
-              <input type="range" min={0} max={100} value={settings.vignette} onChange={(e) => set("vignette", +e.target.value)} className="h-7 w-full accent-[#FF6A3D]" />
-            </label>
-            <div className="flex flex-col gap-2 text-sm">
-              <label className="flex items-center justify-between gap-2.5">
-                Background
-                <input type="color" value={settings.bg} onChange={(e) => set("bg", e.target.value)} className="h-8 w-11 rounded-md border border-[#3A3E48] bg-transparent p-0" />
-              </label>
-              <label className="flex items-center justify-between gap-2.5">
-                Accent
-                <input type="color" value={settings.accent} onChange={(e) => set("accent", e.target.value)} className="h-8 w-11 rounded-md border border-[#3A3E48] bg-transparent p-0" />
-              </label>
-            </div>
-          </div>
-
-          <div className="border-t border-[#2A2D35] pt-4">
-            <SpectrumPanel spec={settings.spec} patch={patchSpec} frame={[cw, ch]} accent={settings.accent} />
-          </div>
-
-          <div className="flex flex-col gap-2.5 border-t border-[#2A2D35] pt-4">
-            <h2 className={h2} style={display}>
-              Export
-            </h2>
-            {recording ? (
-              <button type="button" onClick={stopRecording} className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#F3F1EC] bg-transparent text-[15px] font-bold">
-                <span className="size-3 rounded-sm bg-[#F3F1EC]" />
-                Stop recording
-              </button>
-            ) : (
+        {/* ---- inspector ---- */}
+        {ui.inspectorOpen && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize inspector"
+            aria-valuenow={ui.inspectorW}
+            aria-valuemin={MIN_W}
+            aria-valuemax={MAX_W}
+            tabIndex={0}
+            className="bp-splitter w-px cursor-col-resize max-lg:hidden"
+            onPointerDown={dragInspector}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") patchUi({ inspectorW: clampW(ui.inspectorW + 16) });
+              if (e.key === "ArrowRight") patchUi({ inspectorW: clampW(ui.inspectorW - 16) });
+            }}
+          />
+        )}
+        <aside
+          className={`flex min-h-0 flex-col bg-[var(--bp-panel)] max-lg:border-t max-lg:border-[var(--bp-border)] lg:w-[var(--bp-insp)] lg:shrink-0 ${
+            ui.inspectorOpen ? "" : "lg:hidden"
+          }`}
+          style={{ "--bp-insp": `${ui.inspectorW}px` } as React.CSSProperties}
+          aria-label="Inspector"
+        >
+          <div className="flex h-9 shrink-0 items-stretch border-b border-[var(--bp-border)]" role="tablist" aria-label="Inspector sections">
+            {TABS.map(([id, label]) => (
               <button
+                key={id}
                 type="button"
-                onClick={startRecording}
-                disabled={exp.phase === "converting"}
-                className="flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-xl border-0 text-[15px] font-bold text-[#0E0F12] disabled:cursor-wait disabled:opacity-60"
-                style={{ background: settings.accent }}
+                role="tab"
+                id={`tab-${id}`}
+                aria-selected={ui.tab === id}
+                aria-controls="inspector-body"
+                onClick={() => patchUi({ tab: id })}
+                className={`relative flex min-w-0 flex-1 cursor-pointer items-center justify-center border-0 bg-transparent px-0.5 text-[11px] font-medium transition-colors ${
+                  ui.tab === id ? "text-white" : "text-[var(--bp-text-3)] hover:text-[var(--bp-text)]"
+                }`}
               >
-                <span className="size-3 rounded-full bg-[#0E0F12]" />
-                {exp.phase === "converting" ? "Making MP4…" : "Record video"}
+                <span className="truncate">{label}</span>
+                <span
+                  aria-hidden="true"
+                  className={`absolute inset-x-2 bottom-0 h-[2px] rounded-t-sm bg-[var(--bp-accent)] transition-opacity ${ui.tab === id ? "opacity-100" : "opacity-0"}`}
+                />
               </button>
-            )}
-            {exp.url && (exp.phase === "ready" || exp.phase === "error") && (
-              <>
-                <a
-                  href={exp.url}
-                  download={exp.name}
-                  className="flex min-h-12 items-center justify-center gap-2 rounded-xl border text-[15px] font-semibold no-underline"
-                  style={{ borderColor: settings.accent, color: settings.accent }}
-                >
-                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 3v12" />
-                    <path d="M7 10l5 5 5-5" />
-                    <path d="M5 21h14" />
-                  </svg>
-                  Download {exp.name}
-                </a>
-                <p className={`m-0 text-[13px] ${exp.phase === "error" ? "text-[#FF8A80]" : "text-[#A3A7B0]"}`}>{exp.msg}</p>
-                <video src={exp.url} controls playsInline className="max-h-[220px] w-full rounded-[10px] bg-black" />
-              </>
-            )}
-            <p className="m-0 text-xs leading-normal text-[#A3A7B0]">
-              Recording plays the song from the start in real time and stops when it ends. It is then turned into a
-              standard MP4 on this Mac.
-            </p>
+            ))}
+          </div>
+          <div id="inspector-body" role="tabpanel" aria-labelledby={`tab-${ui.tab}`} className="bp-scroll min-h-0 flex-1 overflow-y-auto lg:overscroll-contain">
+            {TABS.map(([id, , , body]) => (
+              <div key={id} hidden={ui.tab !== id}>
+                {body}
+              </div>
+            ))}
           </div>
         </aside>
       </div>
-    </main>
+
+      {/* ---- status bar ---- */}
+      <footer className="flex h-6 shrink-0 items-center gap-3 border-t border-[var(--bp-border)] bg-[var(--bp-bg)] px-2.5 text-[11px] text-[var(--bp-text-3)]">
+        <span className="min-w-0 flex-1 truncate" aria-live="polite">
+          {status}
+        </span>
+        {settings.md && (
+          <span className="hidden sm:inline">
+            MilkDrop {mdStatus.state === "ready" ? "on" : mdStatus.state === "error" ? "failed" : "loading"}
+          </span>
+        )}
+        <span className="hidden sm:inline">Spectrum {settings.spec.on ? "on" : "off"}</span>
+        <span className="hidden sm:inline">Space: play / pause</span>
+      </footer>
+    </div>
   );
+}
+
+// ---- workspace preferences ----
+
+type TabId = "looks" | "scene" | "motion" | "effects" | "spectrum" | "output";
+type UiPrefs = { inspectorW: number; lyricsH: number; inspectorOpen: boolean; lyricsOpen: boolean; tab: TabId };
+const UI_KEY = "beatPulse.ui.v1";
+const MIN_W = 320;
+const MAX_W = 560;
+const clampW = (w: number) => Math.round(Math.min(MAX_W, Math.max(MIN_W, w)));
+const clampH = (h: number) => Math.round(Math.min(480, Math.max(110, h)));
+const UI_DEFAULTS: UiPrefs = { inspectorW: 360, lyricsH: 180, inspectorOpen: true, lyricsOpen: true, tab: "looks" };
+
+function loadUi(): UiPrefs {
+  try {
+    const r = JSON.parse(localStorage.getItem(UI_KEY) || "{}") as Partial<UiPrefs>;
+    const tabs: TabId[] = ["looks", "scene", "motion", "effects", "spectrum", "output"];
+    return {
+      inspectorW: clampW(Number(r.inspectorW) || UI_DEFAULTS.inspectorW),
+      lyricsH: clampH(Number(r.lyricsH) || UI_DEFAULTS.lyricsH),
+      inspectorOpen: typeof r.inspectorOpen === "boolean" ? r.inspectorOpen : true,
+      lyricsOpen: typeof r.lyricsOpen === "boolean" ? r.lyricsOpen : true,
+      tab: tabs.includes(r.tab as TabId) ? (r.tab as TabId) : "looks",
+    };
+  } catch {
+    return UI_DEFAULTS;
+  }
 }

@@ -4,12 +4,15 @@
 import { useState } from "react";
 import { SOURCES, type Source } from "@/lib/beat-pulse/engine";
 import { cleanName, copyName, loadSpecPresets, saveSpecPresets, type SpecPreset } from "@/lib/beat-pulse/presets";
+import { ColorField, Hint, Icon, Param, Row, Section, Segmented, Switch } from "./ui";
 import {
+  DEFAULT_SPEC,
   MODE_INFO,
   SPEC_LIMITS,
   SPEC_MODES,
   isCircular,
   resetSpec,
+  shapeFor,
   sameSpec,
   withMode,
   type SpecMode,
@@ -27,55 +30,8 @@ type Props = {
 
 type NumKey = keyof typeof SPEC_LIMITS;
 
-const pill = (on: boolean) =>
-  `min-h-10 cursor-pointer rounded-[10px] border px-1 text-[12px] font-semibold ${
-    on ? "border-[#F3F1EC] bg-[#F3F1EC] text-[#0E0F12]" : "border-[#3A3E48] bg-transparent text-[#F3F1EC]"
-  }`;
-const smallBtn = "min-h-10 cursor-pointer rounded-[10px] border border-[#3A3E48] px-3 text-[13px] font-semibold";
-const iconBtn =
-  "flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-[#3A3E48] text-[#A3A7B0] hover:text-[#F3F1EC]";
-
 const BAR_MODES: SpecMode[] = ["bars", "mirror", "dots", "segments"];
 const SOURCE_LABEL: Record<Source, string> = { kick: "Kick", snare: "Snare", hats: "Hi-hats", volume: "Volume" };
-
-function Choice<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: [T, string][];
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5 text-sm" role="group" aria-label={label}>
-      <span>{label}</span>
-      <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
-        {options.map(([v, name]) => (
-          <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)} className={pill(value === v)}>
-            {name}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function Group({ title, open, children }: { title: string; open?: boolean; children: React.ReactNode }) {
-  return (
-    <details open={open} className="group rounded-xl bg-[#0E0F12] px-3.5 py-1">
-      <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between text-sm font-semibold">
-        {title}
-        <span aria-hidden="true" className="text-[#A3A7B0] transition group-open:rotate-90">
-          ›
-        </span>
-      </summary>
-      <div className="flex flex-col gap-3 pb-3.5 pt-1">{children}</div>
-    </details>
-  );
-}
 
 export default function SpectrumPanel({ spec, patch, frame, accent }: Props) {
   const [presets, setPresets] = useState<SpecPreset[]>(loadSpecPresets);
@@ -125,26 +81,27 @@ export default function SpectrumPanel({ spec, patch, frame, accent }: Props) {
     setMsg(`Reset ${MODE_INFO[mode].label} to its defaults.`);
   }
 
+  /** Default for a setting: the mode's own shape value, otherwise the global default. */
+  const defOf = (k: NumKey): number => {
+    const shape = shapeFor(mode) as Partial<Record<NumKey, number>>;
+    return shape[k] ?? DEFAULT_SPEC[k];
+  };
   const slider = (k: NumKey, label: string, unit = "", hint?: string, fmt?: (v: number) => string) => {
     const [min, max, step] = SPEC_LIMITS[k];
-    const v = spec[k];
     return (
-      <label key={k} className="flex flex-col gap-0.5 text-sm">
-        <span className="flex justify-between gap-2">
-          {label}
-          <span className="text-[#A3A7B0]">{fmt ? fmt(v) : `${v}${unit}`}</span>
-        </span>
-        {hint && <span className="text-xs text-[#A3A7B0]">{hint}</span>}
-        <input
-          type="range"
-          min={min}
-          max={max}
-          step={step}
-          value={v}
-          onChange={(e) => patch({ [k]: +e.target.value } as Partial<SpectrumSettings>)}
-          className="h-7 w-full accent-[#FF6A3D]"
-        />
-      </label>
+      <Param
+        key={k}
+        label={label}
+        value={spec[k]}
+        min={min}
+        max={max}
+        step={step}
+        unit={unit}
+        tip={hint}
+        def={defOf(k)}
+        format={fmt}
+        onChange={(v) => patch({ [k]: v } as Partial<SpectrumSettings>)}
+      />
     );
   };
   const offIfZero = (v: number) => (v ? String(v) : "Off");
@@ -182,228 +139,255 @@ export default function SpectrumPanel({ spec, patch, frame, accent }: Props) {
   };
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2">
-        <h2
-          className="m-0 text-[13px] font-medium uppercase tracking-[0.08em] text-[#A3A7B0]"
-          style={{ fontFamily: "var(--font-bp-display), var(--font-bp-body), sans-serif" }}
-        >
-          Spectrum
-        </h2>
-        <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm">
-          <input type="checkbox" className="size-[18px] accent-[#FF6A3D]" checked={spec.on} onChange={(e) => patch({ on: e.target.checked })} />
-          Show
-        </label>
+    <>
+      <div className="flex flex-col gap-2 border-b border-[var(--bp-border)] px-3 py-2.5">
+        <div className="flex items-center justify-between">
+          <span className="bp-label-caps">Mode</span>
+          <span className="flex items-center gap-2 text-[var(--bp-text-2)]">
+            Show spectrum
+            <Switch checked={spec.on} onChange={(on) => patch({ on })} label="Show spectrum" />
+          </span>
+        </div>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-1" role="group" aria-label="Spectrum mode">
+          {SPEC_MODES.map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={mode === m}
+              disabled={!spec.on}
+              onClick={() => patch(withMode(spec, m))}
+              className="bp-btn h-7 px-1.5 text-[11.5px]"
+            >
+              {MODE_INFO[m].label}
+            </button>
+          ))}
+        </div>
+        <Hint>Picking a mode gives it its own shape and position. Colours, audio and beat settings stay.</Hint>
       </div>
-
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(92px,1fr))] gap-1.5" role="group" aria-label="Spectrum mode">
-        {SPEC_MODES.map((m) => (
-          <button
-            key={m}
-            type="button"
-            aria-pressed={mode === m}
-            disabled={!spec.on}
-            onClick={() => patch(withMode(spec, m))}
-            className={`${pill(mode === m)} disabled:cursor-not-allowed disabled:opacity-40`}
-          >
-            {MODE_INFO[m].label}
-          </button>
-        ))}
-      </div>
-      <p className="m-0 text-xs text-[#A3A7B0]">Picking a mode gives it its own shape and position. Colours, audio and beat settings stay.</p>
 
       {spec.on && (
         <>
-          <Group title="Shape" open>
+          <Section id="spec-shape" title="Shape">
             {slider("count", countLabel[mode])}
             {is("bars", "mirror", "circle", "segments") && slider("barWidth", "Bar width")}
             {is("dots") && slider("barWidth", "Dot size")}
             {is(...BAR_MODES) && slider("spacing", "Spacing")}
             {is("wave", "curve") && slider("length", "Width", "%")}
             {slider("height", is("particles") ? "Travel" : is("rings") ? "Spread" : "Height", "%")}
-            {is("bars", "mirror", "circle", "segments") && slider("radius", "Corner rounding")}
+            {is("bars", "mirror", "circle", "segments") && slider("radius", "Rounding", "", "Corner rounding")}
             {is("segments") && slider("segments", "Blocks per bar")}
             {thicknessLabel[mode] && slider("thickness", thicknessLabel[mode]![0], "", thicknessLabel[mode]![1])}
-            {is("curve", "radialWave") && (
-              <label className="flex min-h-8 cursor-pointer items-center gap-2.5 text-sm">
-                <input type="checkbox" className="size-[18px] accent-[#FF6A3D]" checked={spec.fill} onChange={(e) => patch({ fill: e.target.checked })} />
-                Fill the area
-              </label>
-            )}
             {circ && slider("circleRadius", "Circle radius", "%")}
+            {is("curve", "radialWave") && (
+              <Row label="Fill">
+                <Switch checked={spec.fill} onChange={(fill) => patch({ fill })} label="Fill the area" />
+              </Row>
+            )}
             {!is("mirror", "wave") && (
-              <Choice
-                label={circ ? "Reacts" : "Grows"}
-                value={spec.direction}
-                options={circ ? [["out", "Outward"], ["in", "Inward"], ["both", "Both ways"]] : [["out", "Up"], ["in", "Down"], ["both", "Both ways"]]}
-                onChange={(direction) => patch({ direction })}
-              />
+              <Row label={circ ? "Reacts" : "Grows"}>
+                <Segmented
+                  label={circ ? "Reacts" : "Grows"}
+                  value={spec.direction}
+                  options={
+                    circ
+                      ? ([["out", "Outward"], ["in", "Inward"], ["both", "Both"]] as const)
+                      : ([["out", "Up"], ["in", "Down"], ["both", "Both"]] as const)
+                  }
+                  onChange={(direction) => patch({ direction })}
+                />
+              </Row>
             )}
-          </Group>
+          </Section>
 
-          <Group title="Position">
+          <Section id="spec-position" title="Position">
             {slider("size", "Scale", "%")}
-            {is(...BAR_MODES) && (
-              <button type="button" onClick={fitToFrame} className={smallBtn}>
-                Fit to frame width
-              </button>
-            )}
             {slider("x", "Left – right", "%")}
             {slider("y", "Top – bottom", "%")}
             {slider("rotation", "Rotation", "°")}
             {slider("spin", "Spin", "°/s", "Keeps turning while the song plays", (v) => (v ? `${v}°/s` : "Off"))}
             {!circ && (
-              <Choice
-                label="Orientation"
-                value={spec.orientation}
-                options={[
-                  ["horizontal", "Across"],
-                  ["vertical", "Up the side"],
-                ]}
-                onChange={(orientation) => patch({ orientation })}
-              />
+              <Row label="Orientation">
+                <Segmented
+                  label="Orientation"
+                  value={spec.orientation}
+                  options={[
+                    ["horizontal", "Across"],
+                    ["vertical", "Up the side"],
+                  ] as const}
+                  onChange={(orientation) => patch({ orientation })}
+                />
+              </Row>
             )}
-          </Group>
+            {is(...BAR_MODES) && (
+              <button type="button" onClick={fitToFrame} className="bp-btn" data-tip="Scale the bars to 90% of the frame and centre them">
+                Fit to frame width
+              </button>
+            )}
+          </Section>
 
-          <Group title="Colour">
-            <Choice
-              label="Colouring"
-              value={spec.colorMode}
-              options={[
-                ["db", "dB levels"],
-                ["solid", "Solid"],
-                ["gradient", "Gradient"],
-                ["rainbow", "Rainbow"],
-              ]}
-              onChange={(colorMode) => patch({ colorMode })}
-            />
+          <Section id="spec-colour" title="Colour">
+            <Row label="Colouring">
+              <Segmented
+                label="Colouring"
+                value={spec.colorMode}
+                options={[
+                  ["db", "dB", "Green, yellow and red by loudness"],
+                  ["solid", "Solid"],
+                  ["gradient", "Gradient"],
+                  ["rainbow", "Rainbow"],
+                ] as const}
+                onChange={(colorMode) => patch({ colorMode })}
+              />
+            </Row>
             {spec.colorMode === "gradient" && (
-              <Choice
-                label="Gradient runs"
-                value={spec.gradient}
-                options={[
-                  ["along", circ ? "Around" : "Low to high notes"],
-                  ["across", circ ? "Inside to out" : "Base to tip"],
-                ]}
-                onChange={(gradient) => patch({ gradient })}
-              />
+              <Row label="Gradient runs">
+                <Segmented
+                  label="Gradient runs"
+                  value={spec.gradient}
+                  options={[
+                    ["along", circ ? "Around" : "Low → high"],
+                    ["across", circ ? "In → out" : "Base → tip"],
+                  ] as const}
+                  onChange={(gradient) => patch({ gradient })}
+                />
+              </Row>
             )}
-            <div className="flex flex-col gap-2 text-sm">
-              <label className="flex items-center justify-between gap-2.5">
-                Main colour
-                <input type="color" value={spec.color1} onChange={(e) => patch({ color1: e.target.value })} className="h-8 w-11 rounded-md border border-[#3A3E48] bg-transparent p-0" />
-              </label>
-              <label className="flex items-center justify-between gap-2.5">
-                <span>
-                  Second colour
-                  <span className="block text-xs text-[#A3A7B0]">Gradient end and beat colour</span>
-                </span>
-                <input type="color" value={spec.color2} onChange={(e) => patch({ color2: e.target.value })} className="h-8 w-11 rounded-md border border-[#3A3E48] bg-transparent p-0" />
-              </label>
-            </div>
+            <Row label="Main colour">
+              <ColorField label="Main colour" value={spec.color1} onChange={(color1) => patch({ color1 })} />
+            </Row>
+            <Row label="Second colour" tip="Gradient end, and the colour beats flash toward">
+              <ColorField label="Second colour" value={spec.color2} onChange={(color2) => patch({ color2 })} />
+            </Row>
             {slider("opacity", "Opacity", "%")}
-          </Group>
+          </Section>
 
-          <Group title="Glow and depth">
+          <Section id="spec-glow" title="Glow and depth" defaultOpen={false}>
             {slider("glow", "Glow", "", undefined, offIfZero)}
             {slider("bloom", "Bloom", "", "Soft light that spills around bright parts", offIfZero)}
             {slider("blur", "Blur", "", undefined, offIfZero)}
             {slider("shadow", "Shadow", "", undefined, offIfZero)}
-          </Group>
+          </Section>
 
-          <Group title="Audio">
-            <Choice
-              label="Frequencies"
-              value={spec.range}
-              options={[
-                ["full", "Full"],
-                ["bass", "Bass"],
-                ["mids", "Mids"],
-                ["treble", "Treble"],
-              ]}
-              onChange={(range) => patch({ range })}
-            />
+          <Section id="spec-audio" title="Audio" defaultOpen={false}>
+            <Row label="Frequencies">
+              <Segmented
+                label="Frequencies"
+                value={spec.range}
+                options={[
+                  ["full", "Full"],
+                  ["bass", "Bass"],
+                  ["mids", "Mids"],
+                  ["treble", "Treble"],
+                ] as const}
+                onChange={(range) => patch({ range })}
+              />
+            </Row>
             {slider("sensitivity", "Sensitivity", "", "Higher shows quieter sounds")}
             {slider("amplitude", "Amplitude", "%", "Multiplies the height")}
             {slider("attack", "Attack", " ms", "How fast it rises")}
             {slider("decay", "Decay", " ms", "How fast it falls back")}
             {slider("smoothing", "Smoothing", "", "Blends neighbouring bars together", offIfZero)}
-          </Group>
+          </Section>
 
-          <Group title="Beat">
-            <Choice
-              label="Reacts to"
-              value={spec.beatSource}
-              options={SOURCES.map((s) => [s, SOURCE_LABEL[s]] as [Source, string])}
-              onChange={(beatSource) => patch({ beatSource })}
-            />
-            {slider("beatSensitivity", "Beat sensitivity", "", "Higher catches softer hits")}
+          <Section id="spec-beat" title="Beat" defaultOpen={false}>
+            <Row label="Reacts to">
+              <Segmented
+                label="Reacts to"
+                value={spec.beatSource}
+                options={SOURCES.map((src) => [src, SOURCE_LABEL[src]] as const)}
+                onChange={(beatSource: Source) => patch({ beatSource })}
+              />
+            </Row>
+            {slider("beatSensitivity", "Sensitivity", "", "Higher catches softer hits")}
             {slider("beatResponse", "Response", "%", "Scales every beat reaction below")}
-            {slider("beatPulse", is("particles") ? "Burst" : "Pulse", "", is("particles") ? "Extra particles on each beat" : "Jumps taller on each beat", offIfZero)}
+            {slider(
+              "beatPulse",
+              is("particles") ? "Burst" : "Pulse",
+              "",
+              is("particles") ? "Extra particles on each beat" : "Jumps taller on each beat",
+              offIfZero,
+            )}
             {slider("beatScale", "Scale", "", "Grows on each beat", offIfZero)}
             {slider("beatRotate", "Rotate", "", "Turns a step on each beat", offIfZero)}
             {slider("beatColor", "Colour flash", "", "Swings toward the second colour", offIfZero)}
-          </Group>
+          </Section>
 
           {!is("rings") && (
-            <Group title="Mirror and symmetry">
-              <Choice
-                label="Mirror"
-                value={spec.mirror}
-                options={[
-                  ["none", "None"],
-                  ["lr", "Left–right"],
-                  ["tb", "Top–bottom"],
-                  ["both", "Both"],
-                ]}
-                onChange={(mirror) => patch({ mirror })}
-              />
+            <Section id="spec-mirror" title="Mirror and symmetry" defaultOpen={false}>
+              <Row label="Mirror">
+                <Segmented
+                  label="Mirror"
+                  value={spec.mirror}
+                  options={[
+                    ["none", "None"],
+                    ["lr", "L–R", "Mirror left and right"],
+                    ["tb", "T–B", "Mirror top and bottom"],
+                    ["both", "Both"],
+                  ] as const}
+                  onChange={(mirror) => patch({ mirror })}
+                />
+              </Row>
               {is("circle", "radialWave", "particles") && slider("symmetry", "Symmetry", "×", "Repeats the spectrum around the circle")}
-            </Group>
+            </Section>
           )}
         </>
       )}
 
-      <div className="flex flex-col gap-1.5 border-t border-[#2A2D35] pt-3">
-        <span className="flex justify-between text-xs text-[#A3A7B0]">
-          Spectrum styles
-          {loaded && (
-            <span className="truncate">
-              Now: {loaded}
-              {edited ? " (edited)" : ""}
+      <Section
+        id="spec-styles"
+        title={`Spectrum styles${presets.length ? ` (${presets.length})` : ""}`}
+        actions={
+          loaded ? (
+            <span className="max-w-[45%] truncate text-[11px] text-[var(--bp-text-3)]">
+              {loaded}
+              {edited && <span className="ml-1 text-[var(--bp-warn)]">edited</span>}
             </span>
-          )}
-        </span>
-        {presets.map((p) => (
-          <div key={p.name} className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => load(p)}
-              className={`min-h-10 min-w-0 flex-1 cursor-pointer truncate rounded-[10px] border px-3 text-left text-[13px] font-semibold ${
-                p.name === loaded && !edited ? "border-[#F3F1EC] bg-[#F3F1EC] text-[#0E0F12]" : "border-[#3A3E48] text-[#F3F1EC]"
-              }`}
-            >
-              {p.name}
-              <span className="ml-2 text-[11px] font-normal opacity-70">{MODE_INFO[p.spec.mode].label}</span>
-            </button>
-            <button type="button" aria-label={`Duplicate ${p.name}`} title="Duplicate" onClick={() => duplicate(p)} className={iconBtn}>
-              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="8" y="8" width="12" height="12" rx="2" />
-                <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
-              </svg>
-            </button>
-            <button type="button" aria-label={`Delete ${p.name}`} title="Delete" onClick={() => remove(p)} className={iconBtn}>
-              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M4 7h16" />
-                <path d="M10 11v6M14 11v6" />
-                <path d="M6 7l1 13h10l1-13" />
-                <path d="M9 7V4h6v3" />
-              </svg>
-            </button>
-          </div>
-        ))}
+          ) : undefined
+        }
+      >
+        {presets.length === 0 && <Hint>Save a spectrum on its own to reuse it with any look.</Hint>}
+        <ul className="m-0 flex list-none flex-col gap-px p-0" role="list">
+          {presets.map((p) => {
+            const on = p.name === loaded && !edited;
+            return (
+              <li key={p.name} className="group flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => load(p)}
+                  className={`flex h-[30px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[var(--bp-r)] border-0 px-2 text-left transition-colors ${
+                    on ? "bg-[var(--bp-accent-soft)] text-white" : "bg-transparent text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
+                  }`}
+                >
+                  <span className="min-w-0 truncate font-medium">{p.name}</span>
+                  <span className="shrink-0 text-[11px] text-[var(--bp-text-3)]">{MODE_INFO[p.spec.mode].label}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Duplicate ${p.name}`}
+                  data-tip="Duplicate"
+                  data-tip-align="end"
+                  onClick={() => duplicate(p)}
+                  className="bp-btn bp-btn-ghost bp-icon-btn opacity-60 group-hover:opacity-100"
+                >
+                  <Icon name="copy" size={13} />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Delete ${p.name}`}
+                  data-tip="Delete"
+                  data-tip-align="end"
+                  onClick={() => remove(p)}
+                  className="bp-btn bp-btn-ghost bp-icon-btn opacity-60 group-hover:opacity-100"
+                >
+                  <Icon name="trash" size={13} />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
         <form
-          className="flex gap-2"
+          className="flex gap-1.5"
           onSubmit={(e) => {
             e.preventDefault();
             save();
@@ -418,26 +402,28 @@ export default function SpectrumPanel({ spec, patch, frame, accent }: Props) {
             onChange={(e) => setName(e.target.value)}
             maxLength={40}
             placeholder="Name this spectrum style"
-            className="min-h-10 min-w-0 flex-1 rounded-[10px] border border-[#3A3E48] bg-[#0E0F12] px-3 text-sm text-[#F3F1EC]"
+            className="bp-field h-7 flex-1"
           />
-          <button type="submit" className="min-h-10 cursor-pointer rounded-[10px] border-0 px-4 text-sm font-bold text-[#0E0F12]" style={{ background: accent }}>
+          <button type="submit" className="bp-btn bp-btn-primary">
             Save
           </button>
         </form>
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" disabled={!loadedPreset || !edited} onClick={() => loadedPreset && load(loadedPreset)} className={`${smallBtn} disabled:cursor-not-allowed disabled:opacity-40`}>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button type="button" disabled={!loadedPreset || !edited} onClick={() => loadedPreset && load(loadedPreset)} className="bp-btn" data-tip="Go back to the saved style">
+            <Icon name="undo" size={13} />
             Undo edits
           </button>
-          <button type="button" onClick={reset} className={smallBtn}>
+          <button type="button" onClick={reset} className="bp-btn" data-tip="Every spectrum setting back to its default for this mode">
+            <Icon name="reset" size={13} />
             Reset spectrum
           </button>
         </div>
         {msg && (
-          <p className="m-0 text-[13px] text-[#A3A7B0]" aria-live="polite">
+          <p className="m-0 text-[11.5px] text-[var(--bp-text-2)]" aria-live="polite">
             {msg}
           </p>
         )}
-      </div>
-    </div>
+      </Section>
+    </>
   );
 }
