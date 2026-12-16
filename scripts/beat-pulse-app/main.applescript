@@ -1,4 +1,4 @@
--- Beat Pulse launcher. Starts Mission Control's server and opens Beat Pulse in
+-- T3 launcher. Starts Mission Control's server and opens T3 in
 -- the default browser. Quitting the app stops the server, if this app started it.
 -- build.sh fills in the two __PLACEHOLDERS__.
 property projectDir : "__PROJECT__"
@@ -33,7 +33,7 @@ end quit
 
 on isReady()
 	try
-		do shell script "curl -sf --max-time 30 " & pageURL & " | grep -q 'Beat Pulse'"
+		do shell script "curl -sf --max-time 30 " & pageURL & " | grep -q '<title>T3 '"
 		return true
 	on error
 		return false
@@ -55,9 +55,9 @@ on openBeatPulse()
 		return
 	end if
 
-	set logFile to (POSIX path of (path to home folder)) & "Library/Logs/Beat Pulse.log"
+	set logFile to (POSIX path of (path to home folder)) & "Library/Logs/T3.log"
 	if portInUse() then
-		giveUp("Something is already using port 3000, but it isn't showing Beat Pulse. Close that program, or check that Mission Control is on the branch that has Beat Pulse.")
+		giveUp("Something is already using port 3000, but it isn't showing T3. Close that program, or check that Mission Control is on the branch that has T3.")
 		return
 	end if
 
@@ -76,11 +76,11 @@ on openBeatPulse()
 			exit repeat
 		end try
 	end repeat
-	giveUp("Beat Pulse didn't start. Details are in " & logFile)
+	giveUp("T3 didn't start. Details are in " & logFile)
 end openBeatPulse
 
 on giveUp(msg)
 	activate
-	display dialog msg with title "Beat Pulse" buttons {"OK"} default button "OK" with icon caution
+	display dialog msg with title "T3" buttons {"OK"} default button "OK" with icon caution
 	quit
 end giveUp

@@ -1,4 +1,4 @@
-// Beat Pulse spectrum layer: ten display modes, each drawn into its own canvas
+// T3 spectrum layer: ten display modes, each drawn into its own canvas
 // and laid over the frame with glow, blur, shadow and bloom. Settings are read
 // every frame, so any change shows at once without touching the audio.
 import type { Source } from "./engine";

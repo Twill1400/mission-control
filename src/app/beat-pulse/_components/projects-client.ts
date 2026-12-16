@@ -15,7 +15,7 @@ async function call(url: string, init?: RequestInit): Promise<Response> {
   try {
     res = await fetch(url, { cache: "no-store", ...init });
   } catch {
-    throw new ProjectError("Beat Pulse's server isn't running. Open the Beat Pulse app and try again.", 0);
+    throw new ProjectError("T3's server isn't running. Open the T3 app and try again.", 0);
   }
   if (!res.ok) {
     const body = await res.json().catch(() => null);

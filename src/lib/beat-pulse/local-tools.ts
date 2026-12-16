@@ -1,4 +1,4 @@
-// Server-only helpers for Beat Pulse: run the local ffmpeg and whisper.cpp
+// Server-only helpers for T3: run the local ffmpeg and whisper.cpp
 // binaries installed with Homebrew. Nothing here leaves this Mac.
 import { execFile } from "node:child_process";
 import { access, mkdtemp, rm } from "node:fs/promises";

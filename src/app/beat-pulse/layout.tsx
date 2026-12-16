@@ -3,7 +3,8 @@ import { fontVariables } from "./fonts";
 import "./beat-pulse.css";
 
 export const metadata: Metadata = {
-  title: "Beat Pulse — music visualizer",
+  title: "T3 — music visualizer",
+  keywords: ["music visualizer", "Beat Pulse"], // the old name; Mac launchers built before the change look for it
   description: "Make an image pulse to a song's beat, with lyrics, and export an MP4.",
 };
 

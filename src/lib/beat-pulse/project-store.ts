@@ -1,4 +1,4 @@
-// Server-only: saved projects, one folder each in ~/Movies/Beat Pulse Projects.
+// Server-only: saved projects, one folder each in ~/Movies/T3 Projects.
 // A folder holds project.json plus copies of the clips, the song, the logo
 // and any uploaded fonts, so moving or deleting the originals can't break it.
 import { createWriteStream } from "node:fs";
@@ -12,7 +12,7 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { safeExt } from "./local-tools";
 import { isMediaKind, type MediaInfo, type MediaKind, type Project, type ProjectDoc, type ProjectSummary } from "./project-types";
 
-const ROOT = process.env.BEAT_PULSE_PROJECTS_DIR || path.join(homedir(), "Movies", "Beat Pulse Projects");
+const ROOT = process.env.BEAT_PULSE_PROJECTS_DIR || path.join(homedir(), "Movies", "T3 Projects");
 const ID = /^[a-z0-9][a-z0-9-]{0,60}$/;
 
 type StoredMedia = MediaInfo & { file: string };

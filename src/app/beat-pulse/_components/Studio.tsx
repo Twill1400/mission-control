@@ -1058,7 +1058,7 @@ export default function Studio() {
         </ul>
       </Section>
       <Section id="looks-user" title={`Your looks${userPresets.length ? ` (${userPresets.length})` : ""}`}>
-        {userPresets.length === 0 && <Hint>Looks you save or import appear here. They&apos;re backed up in Movies › Beat Pulse Library.</Hint>}
+        {userPresets.length === 0 && <Hint>Looks you save or import appear here. They&apos;re backed up in Movies › T3 Library.</Hint>}
         <ul className="m-0 flex list-none flex-col gap-px p-0" role="list">
           {userPresets.map((p) => {
             const on = p.name === presetName && !edited;
@@ -1456,7 +1456,7 @@ export default function Studio() {
                 <span key={i} className="w-[3px] rounded-[1px] bg-[var(--bp-accent)]" style={{ height: h }} />
               ))}
             </span>
-            Beat Pulse
+            T3
           </span>
         </div>
         <ProjectMenu

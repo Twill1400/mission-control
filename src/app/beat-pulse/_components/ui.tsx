@@ -1,5 +1,5 @@
 "use client";
-// Beat Pulse UI kit: the compact controls every panel is built from.
+// T3 UI kit: the compact controls every panel is built from.
 // Styling lives in ../beat-pulse.css; these components only add behaviour.
 import { useId, useState } from "react";
 

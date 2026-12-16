@@ -1,4 +1,4 @@
-// Beat Pulse engine: reads the song through Web Audio, finds kick, snare and
+// T3 engine: reads the song through Web Audio, finds kick, snare and
 // hi-hat hits, moves each effect with a spring, and draws the frame.
 import { applyCase, rgba, type LyricStyle } from "./lyric-style";
 import type { LyricLine } from "./lyrics";

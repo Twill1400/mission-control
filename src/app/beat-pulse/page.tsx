@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 // so it renders only on the client.
 const Studio = dynamic(() => import("./_components/Studio"), {
   ssr: false,
-  loading: () => <p className="m-0 flex min-h-dvh items-center justify-center text-[12px] text-[#6c7079]">Loading Beat Pulse…</p>,
+  loading: () => <p className="m-0 flex min-h-dvh items-center justify-center text-[12px] text-[#6c7079]">Loading T3…</p>,
 });
 
 export default function BeatPulsePage() {

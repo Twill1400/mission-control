@@ -1,4 +1,4 @@
-// What a saved Beat Pulse project holds. Shared by the page and the server.
+// What a saved T3 project holds. Shared by the page and the server.
 /** A file in a project: "song", "font" (captions), "titlefont", "logo" or "clip-<id>". "visual" is the one picture of older projects. */
 export type MediaKind = string;
 export const isMediaKind = (k: unknown): k is MediaKind => typeof k === "string" && /^(visual|song|font|titlefont|logo|clip-[a-z0-9]{1,16})$/.test(k);

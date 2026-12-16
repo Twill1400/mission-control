@@ -1,6 +1,6 @@
 #!/bin/zsh
 # song-to-lrc: transcribe a song's vocals into a timed .lrc lyrics file
-# for the Beat Pulse visualizer. Runs fully on this Mac (whisper.cpp).
+# for the T3 visualizer. Runs fully on this Mac (whisper.cpp).
 #
 # Usage:  song-to-lrc.sh <song file> [language]
 #   language: en (default), es, fr, ... or "auto"
@@ -49,5 +49,5 @@ echo
 echo "Saved: $out"
 if [[ -z "${NO_CLIPBOARD:-}" ]]; then
   pbcopy < "$out"
-  echo "Copied to clipboard. Paste it into the Lyrics box in Beat Pulse, then fix any misheard words."
+  echo "Copied to clipboard. Paste it into the Lyrics box in T3, then fix any misheard words."
 fi

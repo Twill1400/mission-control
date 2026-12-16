@@ -45,7 +45,7 @@ export type LyricFont = {
   label: string;
   kind: FontKind;
   weights: number[]; // weights the font really has; others are rounded to the nearest
-  /** CSS variable set by next/font on the Beat Pulse layout, or a plain CSS family list for fonts on this computer. */
+  /** CSS variable set by next/font on the T3 layout, or a plain CSS family list for fonts on this computer. */
   cssVar?: string;
   family?: string;
 };

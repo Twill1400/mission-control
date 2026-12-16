@@ -1,4 +1,4 @@
-// Beat Pulse presets: the built-in looks, saving your own to this browser,
+// T3 presets: the built-in looks, saving your own to this browser,
 // and exporting / importing them as .json files. Anything loaded from storage
 // or a file goes through normalizeSettings, so a bad value can't break the page.
 import { EFFECTS, SOURCES, type EffectId, type EffectSetting, type Settings } from "./engine";
@@ -382,10 +382,10 @@ export function presetFromJson(text: string, fallbackName: string): Preset {
   try {
     raw = JSON.parse(text);
   } catch {
-    throw new Error("That file isn't a Beat Pulse preset.");
+    throw new Error("That file isn't a T3 preset.");
   }
   const r = raw as { app?: unknown; name?: unknown; settings?: unknown };
-  if (!r || typeof r !== "object" || !r.settings) throw new Error("That file isn't a Beat Pulse preset.");
+  if (!r || typeof r !== "object" || !r.settings) throw new Error("That file isn't a T3 preset.");
   return { name: cleanName(r.name) || cleanName(fallbackName) || "Imported", settings: normalizeSettings(r.settings) };
 }
 

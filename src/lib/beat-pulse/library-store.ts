@@ -1,12 +1,12 @@
 // Server-only: your looks, spectrum styles, text styles and fonts, kept in
-// ~/Movies/Beat Pulse Library so clearing a browser's data can't erase them.
+// ~/Movies/T3 Library so clearing a browser's data can't erase them.
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { LIBRARY_KINDS, type Library, type LibraryKind } from "./library-types";
 
-const ROOT = process.env.BEAT_PULSE_LIBRARY_DIR || path.join(homedir(), "Movies", "Beat Pulse Library");
+const ROOT = process.env.BEAT_PULSE_LIBRARY_DIR || path.join(homedir(), "Movies", "T3 Library");
 const INDEX = path.join(ROOT, "library.json");
 const FONTS = path.join(ROOT, "Fonts");
 const FONT_ID = /^user:[a-z0-9-]{3,40}$/;

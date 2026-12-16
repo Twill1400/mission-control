@@ -1,4 +1,4 @@
-/* Beat Pulse design system. Everything is scoped to .bp-app so it can't leak
+/* T3 design system. Everything is scoped to .bp-app so it can't leak
    into the rest of Mission Control. */
 
 /* In Tailwind's components layer, so utility classes (h-8, w-full…) can still override these. */
