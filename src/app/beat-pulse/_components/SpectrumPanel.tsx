@@ -1,7 +1,8 @@
 "use client";
 // Spectrum controls. Only the controls the chosen mode uses are shown; every
 // change goes straight to the engine, which reads settings each frame.
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { LIBRARY_EVENT } from "@/lib/beat-pulse/library-sync";
 import { SOURCES, type Source } from "@/lib/beat-pulse/engine";
 import { cleanName, copyName, loadSpecPresets, saveSpecPresets, type SpecPreset } from "@/lib/beat-pulse/presets";
 import { ColorField, Hint, Icon, Param, Row, Section, Segmented, Switch } from "./ui";
@@ -35,6 +36,11 @@ const SOURCE_LABEL: Record<Source, string> = { kick: "Kick", snare: "Snare", hat
 
 export default function SpectrumPanel({ spec, patch, frame, accent }: Props) {
   const [presets, setPresets] = useState<SpecPreset[]>(loadSpecPresets);
+  useEffect(() => {
+    const reload = () => setPresets(loadSpecPresets());
+    window.addEventListener(LIBRARY_EVENT, reload);
+    return () => window.removeEventListener(LIBRARY_EVENT, reload);
+  }, []);
   const [name, setName] = useState("");
   const [msg, setMsg] = useState("");
   const [loaded, setLoaded] = useState("");

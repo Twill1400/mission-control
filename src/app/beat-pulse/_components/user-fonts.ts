@@ -1,5 +1,7 @@
-// Font files you add yourself. They're kept in this browser (IndexedDB), never
-// uploaded anywhere, and registered with the page so the captions can use them.
+// Font files you add yourself. They're kept in this browser (IndexedDB) and
+// backed up on this Mac, never uploaded anywhere, and registered with the page
+// so the captions can use them.
+import { noteChange, type LocalFonts } from "@/lib/beat-pulse/library-sync";
 import { USER_FONT_PREFIX, userFontFamily } from "@/lib/beat-pulse/lyric-style";
 
 export type UserFont = { id: string; name: string };
@@ -80,6 +82,7 @@ export async function addUserFont(file: File): Promise<UserFont> {
   }
   const name = file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim().slice(0, 40) || "My font";
   await tx("readwrite", (s) => s.put({ id, name, data, added: Date.now() } satisfies Stored));
+  noteChange("fonts", id, "put");
   return { id, name };
 }
 
@@ -91,12 +94,25 @@ export async function readUserFont(id: string): Promise<File | null> {
 
 /** Adds a font that came with a project, keeping its id so the captions still find it. */
 export async function restoreUserFont(id: string, file: File): Promise<UserFont> {
-  const data = await file.arrayBuffer();
-  await register(id, data);
-  await tx("readwrite", (s) => s.put({ id, name: file.name, data, added: Date.now() } satisfies Stored));
+  await putFont(id, file.name, await file.arrayBuffer());
+  noteChange("fonts", id, "put");
   return { id, name: file.name };
 }
 
 export async function removeUserFont(id: string) {
   await tx("readwrite", (s) => s.delete(id));
+  noteChange("fonts", id, "drop");
 }
+
+async function putFont(id: string, name: string, data: ArrayBuffer) {
+  await register(id, data);
+  await tx("readwrite", (s) => s.put({ id, name, data, added: Date.now() } satisfies Stored));
+}
+
+/** Direct access for the backup. */
+export const LOCAL_FONTS: LocalFonts = {
+  list: async () => (await tx<Stored[]>("readonly", (s) => s.getAll() as IDBRequest<Stored[]>)).map(({ id, name }) => ({ id, name })),
+  data: readUserFont,
+  add: putFont,
+  drop: async (id) => void (await tx("readwrite", (s) => s.delete(id))),
+};

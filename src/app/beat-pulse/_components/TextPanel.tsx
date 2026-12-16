@@ -2,7 +2,8 @@
 // Lyric caption controls: ready-made text styles, fonts (including your own
 // font files), colour, outline, shadow, background box, layout and entrance.
 // Only the captions change; looks and effects never touch them.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { LIBRARY_EVENT } from "@/lib/beat-pulse/library-sync";
 import type { LyricPos } from "@/lib/beat-pulse/engine";
 import {
   DEFAULT_LYRIC_STYLE,
@@ -75,6 +76,11 @@ export function cssFamily(id: string) {
 export default function TextPanel(props: Props) {
   const { style, patch, userFonts } = props;
   const [presets, setPresets] = useState<TextPreset[]>(loadTextPresets);
+  useEffect(() => {
+    const reload = () => setPresets(loadTextPresets());
+    window.addEventListener(LIBRARY_EVENT, reload);
+    return () => window.removeEventListener(LIBRARY_EVENT, reload);
+  }, []);
   const [name, setName] = useState("");
   const [msg, setMsg] = useState("");
   const [fontMsg, setFontMsg] = useState<{ text: string; error?: boolean } | null>(null);
@@ -113,7 +119,7 @@ export default function TextPanel(props: Props) {
       const f = await addUserFont(file);
       props.onUserFontAdded(f);
       patch({ font: f.id });
-      setFontMsg({ text: `Added “${f.name}”. It's kept in this browser only.` });
+      setFontMsg({ text: `Added “${f.name}”. It's backed up on this Mac.` });
     } catch (e) {
       setFontMsg({ text: e instanceof Error ? e.message : "That font couldn't be added.", error: true });
     } finally {

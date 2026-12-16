@@ -3,6 +3,8 @@
 // or a file goes through normalizeSettings, so a bad value can't break the page.
 import { EFFECTS, SOURCES, type EffectId, type EffectSetting, type Settings } from "./engine";
 import { DEFAULT_LYRIC_STYLE, normalizeLyricStyle, type LyricStyle } from "./lyric-style";
+import { noteListChange, type LocalStore } from "./library-sync";
+import type { LibraryKind } from "./library-types";
 import { DEFAULT_SPEC, normalizeSpec, withMode, type SpectrumSettings } from "./spectrum";
 
 export type Preset = { name: string; settings: Settings };
@@ -313,11 +315,11 @@ export function sameSettings(a: Settings, b: Settings) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-// ---- storage (this browser only) ----
+// ---- storage (this browser; looks and styles are also backed up, see library-sync.ts) ----
 
 const LAST_KEY = "beatPulse.settings.v1";
 const USER_KEY = "beatPulse.presets.v1";
-const MAX_USER = 50;
+const MAX_USER = 500;
 
 function read(key: string): unknown {
   try {
@@ -356,7 +358,15 @@ export function loadUserPresets(): Preset[] {
     .filter((p) => p.name)
     .slice(0, MAX_USER);
 }
-export const saveUserPresets = (list: Preset[]) => write(USER_KEY, list.slice(0, MAX_USER));
+export function saveUserPresets(list: Preset[]) {
+  noteListChange("looks", byName(loadUserPresets(), "settings"), byName(list, "settings"));
+  write(USER_KEY, list.slice(0, MAX_USER));
+}
+
+/** A list of named things as {name: value}, the shape the backup uses. */
+function byName<K extends string, T extends { name: string } & Record<K, unknown>>(list: T[], key: K): Record<string, unknown> {
+  return Object.fromEntries(list.map((p) => [p.name, p[key]]));
+}
 
 // ---- files ----
 
@@ -390,7 +400,10 @@ export function loadSpecPresets(): SpecPreset[] {
     .filter((p) => p.name)
     .slice(0, MAX_USER);
 }
-export const saveSpecPresets = (list: SpecPreset[]) => write(SPEC_KEY, list.slice(0, MAX_USER));
+export function saveSpecPresets(list: SpecPreset[]) {
+  noteListChange("spectrum", byName(loadSpecPresets(), "spec"), byName(list, "spec"));
+  write(SPEC_KEY, list.slice(0, MAX_USER));
+}
 
 // ---- text styles (just the lyric look) ----
 
@@ -405,7 +418,26 @@ export function loadTextPresets(): TextPreset[] {
     .filter((p) => p.name)
     .slice(0, MAX_USER);
 }
-export const saveTextPresets = (list: TextPreset[]) => write(TEXT_KEY, list.slice(0, MAX_USER));
+export function saveTextPresets(list: TextPreset[]) {
+  noteListChange("text", byName(loadTextPresets(), "style"), byName(list, "style"));
+  write(TEXT_KEY, list.slice(0, MAX_USER));
+}
+
+/** Direct access for the backup: replacing here isn't itself a change to back up. */
+export const LOCAL_LIBRARY: Record<LibraryKind, LocalStore> = {
+  looks: {
+    read: () => byName(loadUserPresets(), "settings"),
+    replace: (m) => write(USER_KEY, Object.entries(m).map(([name, settings]) => ({ name, settings }))),
+  },
+  spectrum: {
+    read: () => byName(loadSpecPresets(), "spec"),
+    replace: (m) => write(SPEC_KEY, Object.entries(m).map(([name, spec]) => ({ name, spec }))),
+  },
+  text: {
+    read: () => byName(loadTextPresets(), "style"),
+    replace: (m) => write(TEXT_KEY, Object.entries(m).map(([name, style]) => ({ name, style }))),
+  },
+};
 
 /** "Name", "Name copy", "Name copy 2"… whichever is free. */
 export function copyName(name: string, taken: (n: string) => boolean) {

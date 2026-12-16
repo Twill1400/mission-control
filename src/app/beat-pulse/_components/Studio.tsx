@@ -18,9 +18,10 @@ import type { SpectrumSettings } from "@/lib/beat-pulse/spectrum";
 import { DEFAULT_LYRIC_STYLE, LYRIC_FONTS, isUserFont, nearestWeight, userFontFamily, type LyricStyle } from "@/lib/beat-pulse/lyric-style";
 import SpectrumPanel from "./SpectrumPanel";
 import TextPanel from "./TextPanel";
-import { loadUserFonts, readUserFont, removeUserFont, restoreUserFont, type UserFont } from "./user-fonts";
+import { LOCAL_FONTS, loadUserFonts, readUserFont, removeUserFont, restoreUserFont, type UserFont } from "./user-fonts";
 import ProjectMenu from "./ProjectMenu";
 import * as projects from "./projects-client";
+import { LIBRARY_EVENT, syncLibrary } from "@/lib/beat-pulse/library-sync";
 import type { MediaKind } from "@/lib/beat-pulse/project-types";
 import Transport from "./Transport";
 import { ColorField, Hint, Icon, Param, Row, Section, Segmented, Switch, type IconName } from "./ui";
@@ -28,6 +29,7 @@ import { parseLrc, stringifyLrc } from "@/lib/beat-pulse/lyrics";
 import {
   BUILT_INS,
   DEFAULTS,
+  LOCAL_LIBRARY,
   cleanName,
   copyName,
   loadLast,
@@ -58,6 +60,8 @@ type OpenProject = { id: string; name: string; key: string; visual: File | null;
 function docKey({ settings, ...rest }: Work) {
   return JSON.stringify({ ...rest, settings: settings.mdCycle > 0 ? { ...settings, mdPreset: "" } : settings });
 }
+
+let syncOnce: Promise<void> | null = null; // once per page load
 
 type Job = { phase: "idle" | "working" | "done" | "error"; msg: string };
 type Export = { phase: "idle" | "recording" | "converting" | "ready" | "error"; url?: string; name?: string; msg?: string };
@@ -245,12 +249,19 @@ export default function Studio() {
     if (visRef.current) visRef.current.lines = parseLrc(lyrics);
   }, [lyrics]);
 
-  // Your own font files, kept in this browser.
+  // Your own font files and saved looks: this browser's copy first, then whatever the backup on this Mac adds.
   useEffect(() => {
     let live = true;
+    const reload = () => {
+      setUserPresets(loadUserPresets());
+      void loadUserFonts().then((fonts) => live && setUserFonts(fonts));
+    };
     void loadUserFonts().then((fonts) => live && setUserFonts(fonts));
+    window.addEventListener(LIBRARY_EVENT, reload);
+    syncOnce ??= syncLibrary(LOCAL_LIBRARY, LOCAL_FONTS).catch((err) => console.warn("beat-pulse backup", err));
     return () => {
       live = false;
+      window.removeEventListener(LIBRARY_EVENT, reload);
     };
   }, []);
 
@@ -769,7 +780,7 @@ export default function Studio() {
         </ul>
       </Section>
       <Section id="looks-user" title={`Your looks${userPresets.length ? ` (${userPresets.length})` : ""}`}>
-        {userPresets.length === 0 && <Hint>Looks you save or import appear here.</Hint>}
+        {userPresets.length === 0 && <Hint>Looks you save or import appear here. They&apos;re backed up in Movies › Beat Pulse Library.</Hint>}
         <ul className="m-0 flex list-none flex-col gap-px p-0" role="list">
           {userPresets.map((p) => {
             const on = p.name === presetName && !edited;
