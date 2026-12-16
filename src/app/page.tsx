@@ -1,4 +1,6 @@
+import Image from "next/image";
 import Link from "next/link";
+import t3Logo from "./beat-pulse/logo.png";
 
 export default function Home() {
   return (
@@ -15,7 +17,10 @@ export default function Home() {
         href="/beat-pulse"
         className="rounded-2xl border border-border bg-surface p-6 transition hover:border-accent"
       >
-        <div className="text-lg font-medium">T3 — music visualizer</div>
+        <div className="flex items-center gap-2.5 text-lg font-medium">
+          <Image src={t3Logo} alt="" width={28} height={28} />
+          T3 — music visualizer
+        </div>
         <p className="mt-1 text-muted">Make an image pulse to a song, add lyrics automatically, export an MP4.</p>
       </Link>
     </main>

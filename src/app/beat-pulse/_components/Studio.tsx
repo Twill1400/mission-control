@@ -1,5 +1,7 @@
 "use client";
+import Image from "next/image";
 import Link from "next/link";
+import t3Logo from "../logo.png";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   EFFECTS,
@@ -1451,11 +1453,7 @@ export default function Studio() {
             <Icon name="back" size={14} />
           </Link>
           <span className="flex items-center gap-2 pr-1 text-[13px] font-semibold tracking-[-0.01em]">
-            <span aria-hidden="true" className="flex h-4 items-end gap-[2px]">
-              {[8, 14, 10, 16].map((h, i) => (
-                <span key={i} className="w-[3px] rounded-[1px] bg-[var(--bp-accent)]" style={{ height: h }} />
-              ))}
-            </span>
+            <Image src={t3Logo} alt="" width={22} height={22} loading="eager" />
             T3
           </span>
         </div>
