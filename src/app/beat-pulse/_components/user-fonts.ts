@@ -83,6 +83,20 @@ export async function addUserFont(file: File): Promise<UserFont> {
   return { id, name };
 }
 
+/** The saved file for one font, so a project can carry it along. */
+export async function readUserFont(id: string): Promise<File | null> {
+  const f = await tx<Stored | undefined>("readonly", (s) => s.get(id) as IDBRequest<Stored | undefined>);
+  return f ? new File([f.data], f.name) : null;
+}
+
+/** Adds a font that came with a project, keeping its id so the captions still find it. */
+export async function restoreUserFont(id: string, file: File): Promise<UserFont> {
+  const data = await file.arrayBuffer();
+  await register(id, data);
+  await tx("readwrite", (s) => s.put({ id, name: file.name, data, added: Date.now() } satisfies Stored));
+  return { id, name: file.name };
+}
+
 export async function removeUserFont(id: string) {
   await tx("readwrite", (s) => s.delete(id));
 }

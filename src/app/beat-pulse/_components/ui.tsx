@@ -31,6 +31,7 @@ const PATHS = {
   back: "M15 6l-6 6 6 6",
   check: "M5 12l5 5L20 7",
   save: "M5 3h11l3 3v15H5zM8 3v6h8M8 21v-7h8v7",
+  folder: "M3 6h6l2 2h10v11H3z",
   plus: "M12 5v14M5 12h14",
   tap: "M9 11V5a2 2 0 1 1 4 0v6M13 10a2 2 0 1 1 4 0v3M17 12a2 2 0 1 1 4 0v3a7 7 0 0 1-7 7h-1a7 7 0 0 1-6-3.4L5 15.5a2 2 0 0 1 3.4-2.1L9 14",
   sparkle: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z",

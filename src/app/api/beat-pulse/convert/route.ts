@@ -32,7 +32,7 @@ export async function POST(request: Request) {
         FFMPEG,
         ["-nostdin", "-loglevel", "error", "-y", "-i", input,
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-         "-r", "30", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output],
+         "-vf", "scale=in_range=auto:out_range=tv", "-color_range", "tv", "-r", "30", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output],
         request.signal,
       );
       return readFile(output);

@@ -18,7 +18,10 @@ import type { SpectrumSettings } from "@/lib/beat-pulse/spectrum";
 import { DEFAULT_LYRIC_STYLE, LYRIC_FONTS, isUserFont, nearestWeight, userFontFamily, type LyricStyle } from "@/lib/beat-pulse/lyric-style";
 import SpectrumPanel from "./SpectrumPanel";
 import TextPanel from "./TextPanel";
-import { loadUserFonts, removeUserFont, type UserFont } from "./user-fonts";
+import { loadUserFonts, readUserFont, removeUserFont, restoreUserFont, type UserFont } from "./user-fonts";
+import ProjectMenu from "./ProjectMenu";
+import * as projects from "./projects-client";
+import type { MediaKind } from "@/lib/beat-pulse/project-types";
 import Transport from "./Transport";
 import { ColorField, Hint, Icon, Param, Row, Section, Segmented, Switch, type IconName } from "./ui";
 import { parseLrc, stringifyLrc } from "@/lib/beat-pulse/lyrics";
@@ -29,6 +32,7 @@ import {
   copyName,
   loadLast,
   loadUserPresets,
+  normalizeSettings,
   presetFromJson,
   presetToJson,
   sameSettings,
@@ -44,6 +48,16 @@ const LANGS = [
   ["es", "Spanish"],
   ["auto", "Detect"],
 ] as const;
+
+/** The parts of the page a project saves, apart from its files. */
+type Work = { aspect: Aspect; language: string; lyrics: string; presetName: string; settings: Settings };
+/** The open project, and what it held when last saved, to tell when there are changes. */
+type OpenProject = { id: string; name: string; key: string; visual: File | null; song: File | null; fontId?: string };
+
+/** MilkDrop changes its own preset while cycling; that isn't an edit. */
+function docKey({ settings, ...rest }: Work) {
+  return JSON.stringify({ ...rest, settings: settings.mdCycle > 0 ? { ...settings, mdPreset: "" } : settings });
+}
 
 type Job = { phase: "idle" | "working" | "done" | "error"; msg: string };
 type Export = { phase: "idle" | "recording" | "converting" | "ready" | "error"; url?: string; name?: string; msg?: string };
@@ -89,6 +103,11 @@ export default function Studio() {
   const visRef = useRef<Visualizer | null>(null);
   const jobAbort = useRef<AbortController | null>(null);
   const recRef = useRef<{ stop: () => void } | null>(null);
+  const visualSeq = useRef(0); // newest image or video asked for
+  const openSeq = useRef(0); // newest project or file asked for
+  const [project, setProject] = useState<OpenProject | null>(null);
+  const [projectBusy, setProjectBusy] = useState("");
+  const [projectsOpen, setProjectsOpen] = useState(false);
 
   // This component only renders in the browser (see page.tsx), so storage is safe to read here.
   const [initial] = useState(loadLast);
@@ -100,6 +119,7 @@ export default function Studio() {
   const [presetMsg, setPresetMsg] = useState("");
   const [aspect, setAspect] = useState<Aspect>("1:1");
   const [imageName, setImageName] = useState("");
+  const [visualFile, setVisualFile] = useState<File | null>(null);
   const [song, setSong] = useState<{ url: string; name: string; file: File } | null>(null);
   const [lyrics, setLyricsState] = useState("");
   const [language, setLanguage] = useState("en");
@@ -286,53 +306,256 @@ export default function Studio() {
     }
   }, []);
 
-  function onVisual(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
-    if (!f) return;
+  /** Shows an image or video. Resolves false, changing nothing, if the file can't be opened. */
+  function loadVisual(f: File): Promise<boolean> {
     const isVideo = f.type.startsWith("video/") || /\.(mp4|mov|m4v|webm)$/i.test(f.name);
     const url = URL.createObjectURL(f);
-    const show = (v: HTMLImageElement | HTMLVideoElement) => {
-      const old = visRef.current?.visual;
-      if (visRef.current) visRef.current.visual = v;
+    const seq = ++visualSeq.current;
+    return new Promise((resolve) => {
+      const show = (v: HTMLImageElement | HTMLVideoElement) => {
+        if (seq !== visualSeq.current) {
+          URL.revokeObjectURL(url); // something newer was picked meanwhile
+          return resolve(false);
+        }
+        clearVisual();
+        if (visRef.current) visRef.current.visual = v;
+        setVisualFile(f);
+        setImageName(isVideo ? `${f.name} (video)` : f.name);
+        resolve(true);
+      };
+      const fail = () => {
+        URL.revokeObjectURL(url);
+        if (seq === visualSeq.current) setStatus(`Couldn't open “${f.name}”. Try a JPG, PNG, MP4 or MOV.`);
+        resolve(false);
+      };
+      if (isVideo) {
+        // Muted: the song is the sound. The engine plays it in time with the song.
+        const v = document.createElement("video");
+        v.muted = true;
+        v.loop = true;
+        v.playsInline = true;
+        v.preload = "auto";
+        v.onloadeddata = () => {
+          v.onloadeddata = null;
+          show(v);
+        };
+        v.onerror = fail;
+        v.src = url;
+      } else {
+        const img = new Image();
+        img.onload = () => show(img);
+        img.onerror = fail;
+        img.src = url;
+      }
+    });
+  }
+
+  function clearVisual() {
+    const old = visRef.current?.visual;
+    if (visRef.current) visRef.current.visual = null;
+    if (old) {
+      old.onerror = null;
       if (old instanceof HTMLVideoElement) old.pause();
-      if (old) URL.revokeObjectURL(old.src);
-    };
-    const fail = () => {
-      URL.revokeObjectURL(url);
-      setImageName("");
-      setStatus(`Couldn't open “${f.name}”. Try a JPG, PNG, MP4 or MOV.`);
-    };
-    if (isVideo) {
-      // Muted: the song is the sound. The engine plays it in time with the song.
-      const v = document.createElement("video");
-      v.muted = true;
-      v.loop = true;
-      v.playsInline = true;
-      v.preload = "auto";
-      v.onloadeddata = () => show(v);
-      v.onerror = fail;
-      v.src = url;
-      setImageName(`${f.name} (video)`);
-    } else {
-      const img = new Image();
-      img.onload = () => show(img);
-      img.onerror = fail;
-      img.src = url;
-      setImageName(f.name);
+      URL.revokeObjectURL(old.src);
     }
+    setVisualFile(null);
+    setImageName("");
+  }
+
+  /** Swaps the song (or removes it), along with its lyrics. */
+  function replaceSong(f: File | null, text: string) {
+    jobAbort.current?.abort();
+    setJob({ phase: "idle", msg: "" });
+    audioRef.current?.pause();
+    if (song) URL.revokeObjectURL(song.url);
+    setSong(f && { url: URL.createObjectURL(f), name: f.name, file: f });
+    setLyricsState(text);
+    visRef.current?.resetSong();
+  }
+
+  function onVisual(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = ""; // so picking the same file again still counts
+    if (!f) return;
+    openSeq.current++;
+    void loadVisual(f);
   }
 
   function onSong(e: React.ChangeEvent<HTMLInputElement>) {
-    if (recRef.current) stopRecording();
     const f = e.target.files?.[0];
+    e.target.value = "";
     if (!f) return;
-    if (song) URL.revokeObjectURL(song.url);
-    setSong({ url: URL.createObjectURL(f), name: f.name, file: f });
-    setLyricsState("");
-    visRef.current?.resetSong();
+    if (recRef.current) stopRecording();
+    openSeq.current++;
+    replaceSong(f, "");
     setStatus("Song loaded. Press play while the lyrics are being found.");
     void transcribe(f, language);
   }
+
+  // An <audio> that loses its src keeps the old song until it's told to reload.
+  useEffect(() => {
+    if (!song) audioRef.current?.load();
+  }, [song]);
+
+  // ---- projects: everything on the page, saved to a folder on this Mac ----
+
+  const workKey = docKey({ aspect, language, lyrics, presetName, settings });
+  const songFile = song?.file ?? null;
+  const dirty = project
+    ? workKey !== project.key || visualFile !== project.visual || songFile !== project.song
+    : !!(visualFile || song || lyrics.trim());
+
+  /** Returns an error message, or empty when it worked. */
+  async function storeProject(name: string, asNew: boolean): Promise<string> {
+    const into = asNew ? null : project;
+    setProjectBusy("Saving…");
+    try {
+      const files: Partial<Record<MediaKind, File>> = {};
+      const keep: MediaKind[] = [];
+      const add = (kind: MediaKind, now: File | null, saved: File | null | undefined) => {
+        if (!now) return;
+        if (now === saved) keep.push(kind);
+        else files[kind] = now;
+      };
+      add("visual", visualFile, into?.visual);
+      add("song", songFile, into?.song);
+      const font = settings.lyricStyle.font;
+      const fontId = isUserFont(font) ? font : undefined;
+      if (fontId && into?.fontId === fontId) keep.push("font");
+      else if (fontId) {
+        const f = await readUserFont(fontId);
+        if (f) files.font = f;
+      }
+      const saved = await projects.saveProject({
+        id: into?.id ?? null,
+        name,
+        doc: { aspect, language, lyrics, presetName, settings, fontId },
+        files,
+        keep,
+      });
+      setProject({ id: saved.id, name: saved.name, key: workKey, visual: visualFile, song: songFile, fontId });
+      projects.rememberProject(saved.id);
+      setStatus(`Saved “${saved.name}”.`);
+      return "";
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "The project couldn't be saved.";
+      setStatus(msg);
+      return msg;
+    } finally {
+      setProjectBusy("");
+    }
+  }
+
+  async function openProject(id: string): Promise<string> {
+    const seq = ++openSeq.current;
+    setProjectBusy("Opening…");
+    try {
+      const p = await projects.getProject(id);
+      // Fetch everything before touching the page, so a failure leaves your current work alone.
+      const [vFile, sFile, fFile] = await Promise.all([
+        projects.getMedia(p, "visual"),
+        projects.getMedia(p, "song"),
+        projects.getMedia(p, "font"),
+      ]);
+      const fontId = p.doc.fontId && isUserFont(p.doc.fontId) ? p.doc.fontId : undefined;
+      if (fFile && fontId) {
+        try {
+          const f = await restoreUserFont(fontId, fFile);
+          setUserFonts((list) => [...list.filter((x) => x.id !== f.id), f]);
+        } catch {
+          // The captions fall back to a standard font.
+        }
+      }
+      if (seq !== openSeq.current) return ""; // you picked something else meanwhile
+      const next: Work = {
+        aspect: p.doc.aspect in DIMS ? (p.doc.aspect as Aspect) : "1:1",
+        language: LANGS.some(([v]) => v === p.doc.language) ? p.doc.language : "en",
+        lyrics: typeof p.doc.lyrics === "string" ? p.doc.lyrics : "",
+        presetName: typeof p.doc.presetName === "string" ? p.doc.presetName.slice(0, 60) : "Default",
+        settings: normalizeSettings(p.doc.settings),
+      };
+      const shown = vFile ? await loadVisual(vFile) : (visualSeq.current++, clearVisual(), true);
+      if (!shown) clearVisual();
+      replaceSong(sFile, next.lyrics);
+      setAspect(next.aspect);
+      setLanguage(next.language);
+      setPresetName(next.presetName);
+      setSettings(next.settings);
+      setPresetMsg("");
+      setProject({ id: p.id, name: p.name, key: docKey(next), visual: vFile, song: sFile, fontId });
+      projects.rememberProject(p.id);
+      setStatus(shown ? `Opened “${p.name}”.` : `Opened “${p.name}”, but its image or video couldn't be shown.`);
+      return "";
+    } catch (err) {
+      if (err instanceof projects.ProjectError && err.status === 404 && projects.lastProjectId() === id) projects.rememberProject(null);
+      const msg = err instanceof Error ? err.message : "The project couldn't be opened.";
+      setStatus(msg);
+      return msg;
+    } finally {
+      setProjectBusy("");
+    }
+  }
+
+  async function removeProject(id: string): Promise<string> {
+    try {
+      await projects.deleteProject(id);
+    } catch (err) {
+      return err instanceof Error ? err.message : "The project couldn't be deleted.";
+    }
+    // Still open on the page, but no longer saved anywhere.
+    if (project?.id === id) setProject(null);
+    if (projects.lastProjectId() === id) projects.rememberProject(null);
+    return "";
+  }
+
+  /** Clears the media and lyrics. The look stays, so a new song can start from it. */
+  function newProject() {
+    openSeq.current++;
+    visualSeq.current++;
+    clearVisual();
+    replaceSong(null, "");
+    setProject(null);
+    projects.rememberProject(null);
+    setStatus("New project. Add an image or video and a song.");
+  }
+
+  // Pick up where you left off.
+  const reopened = useRef(false);
+  useEffect(() => {
+    if (reopened.current) return;
+    reopened.current = true;
+    const id = projects.lastProjectId();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads saved work once, from the server
+    if (id) void openProject(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
+  }, []);
+
+  // Command-S saves; the first time, it asks for a name.
+  const saveShortcut = useRef(() => {});
+  useEffect(() => {
+    saveShortcut.current = () => {
+      if (projectBusy || exp.phase === "recording" || exp.phase === "converting") return;
+      if (project) void storeProject(project.name, false);
+      else setProjectsOpen(true);
+    };
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "s" || !(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      if (!e.repeat) saveShortcut.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Ask before closing the page on unsaved work.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   function tapSync() {
     const audio = audioRef.current;
@@ -904,6 +1127,19 @@ export default function Studio() {
             Beat Pulse
           </span>
         </div>
+        <ProjectMenu
+          open={projectsOpen}
+          onOpenChange={setProjectsOpen}
+          current={project}
+          suggestedName={song ? song.name.replace(/\.[^.]+$/, "").slice(0, 60) : ""}
+          dirty={dirty}
+          busy={projectBusy}
+          locked={recording || converting ? "Wait until the recording and MP4 are finished." : ""}
+          onSave={storeProject}
+          onOpen={openProject}
+          onDelete={removeProject}
+          onNew={newProject}
+        />
         <div className="hidden h-5 w-px bg-[var(--bp-border-strong)] sm:block" />
         <div className="flex min-w-0 items-center gap-1.5">
           {visualPicker("bp-btn relative max-w-[200px]", <span className="min-w-0 truncate">{imageName || "Image or video"}</span>)}
