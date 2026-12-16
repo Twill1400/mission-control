@@ -7,6 +7,7 @@ import path from "node:path";
 
 const BIN = process.env.BEAT_PULSE_BIN_DIR || "/opt/homebrew/bin";
 export const FFMPEG = process.env.FFMPEG_PATH || path.join(BIN, "ffmpeg");
+export const FFPROBE = process.env.FFPROBE_PATH || path.join(BIN, "ffprobe");
 export const WHISPER = process.env.WHISPER_CLI_PATH || path.join(BIN, "whisper-cli");
 export const WHISPER_MODEL =
   process.env.WHISPER_MODEL || path.join(homedir(), ".whisper-models", "ggml-large-v3-turbo.bin");

@@ -175,7 +175,7 @@ function Panel({ onOpenChange, current, suggestedName, dirty, busy, locked, onSa
         </button>
       </div>
       {ask?.kind === "new" && confirm("Your unsaved changes will be lost.", "Start new", startNew)}
-      {locked ? <Hint>{locked}</Hint> : <Hint>Saves your image or video, song, lyrics, look and format.</Hint>}
+      {locked ? <Hint>{locked}</Hint> : <Hint>Saves your clips, song, lyrics, look, titles and export settings.</Hint>}
       <p className={`m-0 text-[11.5px] empty:hidden ${msg.bad ? "text-[#ff8a80]" : "text-[var(--bp-text-2)]"}`} aria-live="polite">
         {busy || msg.text}
       </p>

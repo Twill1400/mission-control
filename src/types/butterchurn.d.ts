@@ -5,11 +5,11 @@ declare module "butterchurn" {
     connectAudio(node: AudioNode): void;
     loadPreset(preset: MilkdropPreset, blendTime: number): void;
     setRendererSize(width: number, height: number): void;
-    render(): void;
+    render(opts?: { elapsedTime?: number }): void;
   }
   const butterchurn: {
     createVisualizer(
-      ctx: AudioContext,
+      ctx: BaseAudioContext,
       canvas: HTMLCanvasElement,
       opts: { width: number; height: number; pixelRatio?: number; textureRatio?: number },
     ): ButterchurnVisualizer;

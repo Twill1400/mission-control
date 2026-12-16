@@ -13,7 +13,7 @@ type Props = {
 
 const LEVEL_KEY = "beatPulse.ui.level.v1";
 
-function clock(s: number) {
+export function clock(s: number) {
   if (!Number.isFinite(s) || s < 0) s = 0;
   const m = Math.floor(s / 60);
   const sec = s - m * 60;

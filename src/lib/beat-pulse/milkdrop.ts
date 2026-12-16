@@ -10,7 +10,7 @@ export class MilkdropLayer {
   private loaded = "";
 
   /** Loads Butterchurn and the presets, and starts listening to the song. */
-  static async create(ac: AudioContext, source: AudioNode, width: number, height: number): Promise<MilkdropLayer> {
+  static async create(ac: BaseAudioContext, source: AudioNode, width: number, height: number): Promise<MilkdropLayer> {
     const [{ default: isSupported }, { default: butterchurn }, { default: main }, { default: extra }] = await Promise.all([
       import("butterchurn/lib/isSupported.min"),
       import("butterchurn"),
@@ -51,7 +51,13 @@ export class MilkdropLayer {
     return n!;
   }
 
-  render() {
-    this.viz?.render();
+  /** elapsed: seconds since the last frame, when not running in real time. */
+  render(elapsed?: number) {
+    this.viz?.render(elapsed ? { elapsedTime: elapsed } : undefined);
+  }
+
+  dispose() {
+    this.canvas.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+    this.viz = null;
   }
 }

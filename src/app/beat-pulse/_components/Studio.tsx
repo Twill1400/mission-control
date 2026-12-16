@@ -20,6 +20,25 @@ import SpectrumPanel from "./SpectrumPanel";
 import TextPanel from "./TextPanel";
 import { LOCAL_FONTS, loadUserFonts, readUserFont, removeUserFont, restoreUserFont, type UserFont } from "./user-fonts";
 import ProjectMenu from "./ProjectMenu";
+import ClipsPanel from "./ClipsPanel";
+import ExportPanel, { DEFAULT_PREFS, exportLabel, normalizePrefs, normalizeRange, type Aspect, type Export, type ExportPrefs, type Finished } from "./ExportPanel";
+import Timeline, { type Range } from "./Timeline";
+import TitlesPanel from "./TitlesPanel";
+import { closeVisual, decodeSong, forExport, isVideoFile, newClipId, openVisual, prepareLoop, type StudioClip } from "./media";
+import { canExportFast, exportVideo } from "@/lib/beat-pulse/export-video";
+import { analyseSong, findHook, indexAt, type SongAnalysis, type SongSection } from "@/lib/beat-pulse/song-analysis";
+import {
+  DEFAULT_PLAN,
+  DEFAULT_TITLES,
+  normalizeClip,
+  normalizePlan,
+  normalizeSections,
+  normalizeTitles,
+  type ClipInfo,
+  type ClipPlan,
+  type LoopMode,
+  type Titles,
+} from "@/lib/beat-pulse/scene";
 import * as projects from "./projects-client";
 import { LIBRARY_EVENT, syncLibrary } from "@/lib/beat-pulse/library-sync";
 import type { MediaKind } from "@/lib/beat-pulse/project-types";
@@ -43,7 +62,6 @@ import {
   type Preset,
 } from "@/lib/beat-pulse/presets";
 
-type Aspect = "1:1" | "9:16" | "16:9";
 const DIMS: Record<Aspect, [number, number]> = { "1:1": [1080, 1080], "9:16": [1080, 1920], "16:9": [1920, 1080] };
 const LANGS = [
   ["en", "English"],
@@ -52,9 +70,25 @@ const LANGS = [
 ] as const;
 
 /** The parts of the page a project saves, apart from its files. */
-type Work = { aspect: Aspect; language: string; lyrics: string; presetName: string; settings: Settings };
+type Work = {
+  aspect: Aspect;
+  language: string;
+  lyrics: string;
+  presetName: string;
+  settings: Settings;
+  clips: ClipInfo[];
+  plan: ClipPlan;
+  titles: Titles;
+  sections: SongSection[] | null; // null: as detected
+  range: Range;
+  prefs: ExportPrefs;
+};
 /** The open project, and what it held when last saved, to tell when there are changes. */
-type OpenProject = { id: string; name: string; key: string; visual: File | null; song: File | null; fontId?: string };
+type OpenProject = { id: string; name: string; key: string; files: Record<MediaKind, File>; fontId?: string; titleFontId?: string };
+const sameFiles = (a: Record<string, File>, b: Record<string, File>) => {
+  const k = Object.keys(a);
+  return k.length === Object.keys(b).length && k.every((x) => a[x] === b[x]);
+};
 
 /** MilkDrop changes its own preset while cycling; that isn't an edit. */
 function docKey({ settings, ...rest }: Work) {
@@ -64,7 +98,6 @@ function docKey({ settings, ...rest }: Work) {
 let syncOnce: Promise<void> | null = null; // once per page load
 
 type Job = { phase: "idle" | "working" | "done" | "error"; msg: string };
-type Export = { phase: "idle" | "recording" | "converting" | "ready" | "error"; url?: string; name?: string; msg?: string };
 
 const SOURCE_LABEL: Record<Source, string> = { kick: "Kick", snare: "Snare", hats: "Hi-hats", volume: "Volume" };
 const EFFECT_LABEL: Record<EffectId, string> = {
@@ -107,8 +140,10 @@ export default function Studio() {
   const visRef = useRef<Visualizer | null>(null);
   const jobAbort = useRef<AbortController | null>(null);
   const recRef = useRef<{ stop: () => void } | null>(null);
-  const visualSeq = useRef(0); // newest image or video asked for
+  const songBuf = useRef<AudioBuffer | null>(null);
+  const expAbort = useRef<AbortController | null>(null);
   const openSeq = useRef(0); // newest project or file asked for
+  const clipSeq = useRef(0); // newest set of clips asked for
   const [project, setProject] = useState<OpenProject | null>(null);
   const [projectBusy, setProjectBusy] = useState("");
   const [projectsOpen, setProjectsOpen] = useState(false);
@@ -122,8 +157,16 @@ export default function Studio() {
   const [mdStatus, setMdStatus] = useState<MilkdropStatus>({ state: "off" });
   const [presetMsg, setPresetMsg] = useState("");
   const [aspect, setAspect] = useState<Aspect>("1:1");
-  const [imageName, setImageName] = useState("");
-  const [visualFile, setVisualFile] = useState<File | null>(null);
+  const [clips, setClips] = useState<StudioClip[]>([]);
+  const [clipMsg, setClipMsg] = useState("");
+  const [plan, setPlan] = useState<ClipPlan>(DEFAULT_PLAN);
+  const [titles, setTitles] = useState<Titles>(DEFAULT_TITLES);
+  const [logo, setLogo] = useState<{ file: File; el: HTMLImageElement } | null>(null);
+  const [analysis, setAnalysis] = useState<SongAnalysis | null>(null);
+  const [sectionEdits, setSectionEdits] = useState<SongSection[] | null>(null);
+  const [range, setRange] = useState<Range>({ on: false, from: 0, to: 30 });
+  const [prefs, setPrefs] = useState<ExportPrefs>(DEFAULT_PREFS);
+  const [files, setFiles] = useState<Finished[]>([]);
   const [song, setSong] = useState<{ url: string; name: string; file: File } | null>(null);
   const [lyrics, setLyricsState] = useState("");
   const [language, setLanguage] = useState("en");
@@ -248,6 +291,18 @@ export default function Studio() {
   useEffect(() => {
     if (visRef.current) visRef.current.lines = parseLrc(lyrics);
   }, [lyrics]);
+  const sections = sectionEdits ?? analysis?.sections ?? NO_SECTIONS;
+  useEffect(() => {
+    const v = visRef.current;
+    if (!v) return;
+    v.clips = clips.map(({ id, start, loop, el }) => ({ id, start, loop, el }));
+    v.plan = plan;
+    v.titles = titles;
+    v.logo = logo?.el ?? null;
+    v.beats = analysis?.beats ?? [];
+    v.sections = sections;
+    v.span = range.on ? [range.from, range.to] : [0, analysis?.duration ?? Infinity];
+  }, [clips, plan, titles, logo, analysis, sections, range]);
 
   // Your own font files and saved looks: this browser's copy first, then whatever the backup on this Mac adds.
   useEffect(() => {
@@ -271,6 +326,31 @@ export default function Studio() {
     const w = nearestWeight(LYRIC_FONTS.find((f) => f.id === capFont), capWeight);
     void document.fonts.load(`${capItalic ? "italic " : ""}${w} 48px ${fontFamilyFor(capFont)}`).catch(() => {});
   }, [capFont, capWeight, capItalic, userFonts]);
+  const titleText = `${titles.title} ${titles.artist}`;
+  useEffect(() => {
+    for (const w of [500, 700]) void document.fonts.load(`${w} 48px ${fontFamilyFor(titles.font)}`, titleText).catch(() => {});
+  }, [titles.font, titleText, userFonts]);
+
+  // Listen to the whole song once, for the timeline, clip changes and exports.
+  const songFile = song?.file ?? null;
+  useEffect(() => {
+    songBuf.current = null;
+    if (!songFile) return;
+    let live = true;
+    decodeSong(songFile)
+      .then((buf) => {
+        if (!live) return;
+        songBuf.current = buf;
+        setAnalysis(analyseSong(buf));
+      })
+      .catch((err) => {
+        console.error("beat-pulse decode", err);
+        if (live) setStatus("The song plays, but its beat couldn't be read, so the timeline and fast export are off.");
+      });
+    return () => {
+      live = false;
+    };
+  }, [songFile]);
 
   async function forgetUserFont(f: UserFont) {
     try {
@@ -317,60 +397,109 @@ export default function Studio() {
     }
   }, []);
 
-  /** Shows an image or video. Resolves false, changing nothing, if the file can't be opened. */
-  function loadVisual(f: File): Promise<boolean> {
-    const isVideo = f.type.startsWith("video/") || /\.(mp4|mov|m4v|webm)$/i.test(f.name);
-    const url = URL.createObjectURL(f);
-    const seq = ++visualSeq.current;
-    return new Promise((resolve) => {
-      const show = (v: HTMLImageElement | HTMLVideoElement) => {
-        if (seq !== visualSeq.current) {
-          URL.revokeObjectURL(url); // something newer was picked meanwhile
-          return resolve(false);
-        }
-        clearVisual();
-        if (visRef.current) visRef.current.visual = v;
-        setVisualFile(f);
-        setImageName(isVideo ? `${f.name} (video)` : f.name);
-        resolve(true);
-      };
-      const fail = () => {
-        URL.revokeObjectURL(url);
-        if (seq === visualSeq.current) setStatus(`Couldn't open “${f.name}”. Try a JPG, PNG, MP4 or MOV.`);
-        resolve(false);
-      };
-      if (isVideo) {
-        // Muted: the song is the sound. The engine plays it in time with the song.
-        const v = document.createElement("video");
-        v.muted = true;
-        v.loop = true;
-        v.playsInline = true;
-        v.preload = "auto";
-        v.onloadeddata = () => {
-          v.onloadeddata = null;
-          show(v);
-        };
-        v.onerror = fail;
-        v.src = url;
-      } else {
-        const img = new Image();
-        img.onload = () => show(img);
-        img.onerror = fail;
-        img.src = url;
-      }
+  // ---- clips ----
+
+  const patchClip = (file: File, p: Partial<StudioClip>) => setClips((list) => list.map((c) => (c.file === file ? { ...c, ...p } : c)));
+  // The loop style last asked for, per clip, so a slow one can't land after you've changed your mind.
+  const wanted = useRef(new Map<File, LoopMode>());
+  function dropClip(c: StudioClip) {
+    wanted.current.delete(c.file);
+    closeVisual(c.el);
+  }
+
+  /** Opens files as clips. Ones that can't be shown are left out and named. */
+  async function openClips(list: { file: File; info: ClipInfo }[]): Promise<{ ok: StudioClip[]; bad: string[] }> {
+    const bad: string[] = [];
+    const ok: StudioClip[] = [];
+    await Promise.all(
+      list.map(async ({ file, info }, i) => {
+        const video = isVideoFile(file);
+        const el = await openVisual(file, video);
+        if (el instanceof HTMLVideoElement) el.loop = info.loop !== "once";
+        if (el) ok[i] = { ...info, file, play: file, video, el };
+        else bad.push(file.name);
+      }),
+    );
+    return { ok: ok.filter(Boolean), bad };
+  }
+
+  /** Adds clips after the ones there, or in place of them. New ones are spread over the rest of the song. */
+  async function addClips(list: File[], replace: boolean) {
+    openSeq.current++;
+    const seq = replace ? ++clipSeq.current : clipSeq.current;
+    setClipMsg("");
+    const old = replace ? [] : clips;
+    const last = Math.max(0, ...old.map((c) => c.start));
+    const n = list.length + (old.length ? 1 : 0);
+    const gap = analysis ? (analysis.duration - last) / n : 10;
+    const { ok, bad } = await openClips(
+      list.map((file, i) => ({ file, info: { id: newClipId(), start: Math.round((last + gap * (old.length ? i + 1 : i)) * 10) / 10, loop: "loop" } })),
+    );
+    if (bad.length) {
+      const msg = `Couldn't open ${bad.map((b) => `“${b}”`).join(", ")}. Try a JPG, PNG, MP4 or MOV.`;
+      setClipMsg(msg);
+      setStatus(msg);
+    }
+    if (seq !== clipSeq.current) return ok.forEach((c) => closeVisual(c.el)); // something newer was picked meanwhile
+    if (!ok.length) return;
+    if (replace) clips.forEach(dropClip);
+    setClips((list) => (replace ? ok : [...list, ...ok]));
+  }
+
+  function removeClip(id: string) {
+    const c = clips.find((x) => x.id === id);
+    if (c) dropClip(c);
+    setClips((list) => list.filter((x) => x.id !== id));
+  }
+  function moveClip(id: string, by: -1 | 1) {
+    setClips((list) => {
+      const i = list.findIndex((c) => c.id === id);
+      if (i < 0 || !list[i + by]) return list;
+      const out = [...list];
+      [out[i], out[i + by]] = [out[i + by], out[i]];
+      return out;
     });
   }
 
-  function clearVisual() {
-    const old = visRef.current?.visual;
-    if (visRef.current) visRef.current.visual = null;
-    if (old) {
-      old.onerror = null;
-      if (old instanceof HTMLVideoElement) old.pause();
-      URL.revokeObjectURL(old.src);
+  function changeClip(id: string, p: { start?: number; loop?: LoopMode }) {
+    const c = clips.find((x) => x.id === id);
+    if (!c) return;
+    patchClip(c.file, p);
+    if (p.loop && p.loop !== c.loop) void makeLoop(c, p.loop);
+  }
+
+  /** Swaps in a version of the clip that repeats the way you chose. */
+  async function makeLoop(c: StudioClip, loop: LoopMode) {
+    setClipMsg("");
+    let play = c.file;
+    wanted.current.set(c.file, loop);
+    const still = () => wanted.current.get(c.file) === loop;
+    try {
+      if (loop === "smooth" || loop === "bounce") {
+        patchClip(c.file, { preparing: true });
+        play = await prepareLoop(c.file, loop);
+      }
+      const el = play === c.play ? c.el : await openVisual(play, true);
+      if (!el) throw new Error("The prepared clip couldn't be shown.");
+      if (!still()) return el !== c.el ? closeVisual(el) : undefined;
+      if (el instanceof HTMLVideoElement) el.loop = loop !== "once";
+      patchClip(c.file, { play, el, preparing: false });
+      if (el !== c.el) closeVisual(c.el);
+    } catch (err) {
+      if (!still()) return;
+      patchClip(c.file, { loop: "loop", preparing: false });
+      setClipMsg(`${err instanceof Error ? err.message : "That clip couldn't be prepared."} It's back to a straight loop.`);
     }
-    setVisualFile(null);
-    setImageName("");
+  }
+
+  async function changeLogo(f: File | null) {
+    if (f) {
+      const el = await openVisual(f, false);
+      if (!(el instanceof HTMLImageElement)) return setStatus(`Couldn't open “${f.name}”. Try a PNG or JPG.`);
+      setLogo({ file: f, el });
+      setTitles((t) => ({ ...t, logoOn: true }));
+    } else setLogo(null);
+    if (logo) closeVisual(logo.el);
   }
 
   /** Swaps the song (or removes it), along with its lyrics. */
@@ -381,15 +510,15 @@ export default function Studio() {
     if (song) URL.revokeObjectURL(song.url);
     setSong(f && { url: URL.createObjectURL(f), name: f.name, file: f });
     setLyricsState(text);
+    setAnalysis(null);
+    setSectionEdits(null);
     visRef.current?.resetSong();
   }
 
   function onVisual(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
+    const list = [...(e.target.files ?? [])];
     e.target.value = ""; // so picking the same file again still counts
-    if (!f) return;
-    openSeq.current++;
-    void loadVisual(f);
+    if (list.length) void addClips(list, clips.length < 2);
   }
 
   function onSong(e: React.ChangeEvent<HTMLInputElement>) {
@@ -399,6 +528,7 @@ export default function Studio() {
     if (recRef.current) stopRecording();
     openSeq.current++;
     replaceSong(f, "");
+    setRange({ on: false, from: 0, to: 30 });
     setStatus("Song loaded. Press play while the lyrics are being found.");
     void transcribe(f, language);
   }
@@ -410,41 +540,55 @@ export default function Studio() {
 
   // ---- projects: everything on the page, saved to a folder on this Mac ----
 
-  const workKey = docKey({ aspect, language, lyrics, presetName, settings });
-  const songFile = song?.file ?? null;
-  const dirty = project
-    ? workKey !== project.key || visualFile !== project.visual || songFile !== project.song
-    : !!(visualFile || song || lyrics.trim());
+  const work: Work = {
+    aspect,
+    language,
+    lyrics,
+    presetName,
+    settings,
+    clips: clips.map(({ id, start, loop }) => ({ id, start, loop })),
+    plan,
+    titles,
+    sections: sectionEdits,
+    range,
+    prefs,
+  };
+  const workKey = docKey(work);
+  const workFiles: Record<MediaKind, File> = Object.fromEntries(clips.map((c) => [`clip-${c.id}`, c.file]));
+  if (songFile) workFiles.song = songFile;
+  if (logo) workFiles.logo = logo.file;
+  const dirty = project ? workKey !== project.key || !sameFiles(workFiles, project.files) : !!(clips.length || song || lyrics.trim() || logo);
 
   /** Returns an error message, or empty when it worked. */
   async function storeProject(name: string, asNew: boolean): Promise<string> {
     const into = asNew ? null : project;
     setProjectBusy("Saving…");
     try {
-      const files: Partial<Record<MediaKind, File>> = {};
+      const send: Record<MediaKind, File> = {};
       const keep: MediaKind[] = [];
-      const add = (kind: MediaKind, now: File | null, saved: File | null | undefined) => {
-        if (!now) return;
-        if (now === saved) keep.push(kind);
-        else files[kind] = now;
-      };
-      add("visual", visualFile, into?.visual);
-      add("song", songFile, into?.song);
-      const font = settings.lyricStyle.font;
-      const fontId = isUserFont(font) ? font : undefined;
-      if (fontId && into?.fontId === fontId) keep.push("font");
-      else if (fontId) {
-        const f = await readUserFont(fontId);
-        if (f) files.font = f;
+      for (const [kind, f] of Object.entries(workFiles)) {
+        if (into?.files[kind] === f) keep.push(kind);
+        else send[kind] = f;
       }
+      const addFont = async (kind: "font" | "titlefont", id: string, had: string | undefined) => {
+        if (!isUserFont(id)) return undefined;
+        if (had === id) keep.push(kind);
+        else {
+          const f = await readUserFont(id);
+          if (f) send[kind] = f;
+        }
+        return id;
+      };
+      const fontId = await addFont("font", settings.lyricStyle.font, into?.fontId);
+      const titleFontId = await addFont("titlefont", titles.font, into?.titleFontId);
       const saved = await projects.saveProject({
         id: into?.id ?? null,
         name,
-        doc: { aspect, language, lyrics, presetName, settings, fontId },
-        files,
+        doc: { ...work, fontId, titleFontId },
+        files: send,
         keep,
       });
-      setProject({ id: saved.id, name: saved.name, key: workKey, visual: visualFile, song: songFile, fontId });
+      setProject({ id: saved.id, name: saved.name, key: workKey, files: workFiles, fontId, titleFontId });
       projects.rememberProject(saved.id);
       setStatus(`Saved “${saved.name}”.`);
       return "";
@@ -463,39 +607,73 @@ export default function Studio() {
     try {
       const p = await projects.getProject(id);
       // Fetch everything before touching the page, so a failure leaves your current work alone.
-      const [vFile, sFile, fFile] = await Promise.all([
-        projects.getMedia(p, "visual"),
-        projects.getMedia(p, "song"),
-        projects.getMedia(p, "font"),
+      const doc = p.doc;
+      let infos = (Array.isArray(doc.clips) ? doc.clips : []).map(normalizeClip).filter((c) => c !== null);
+      const old = !infos.length && p.media.visual; // a project from before there could be several clips
+      if (old) infos = [{ id: "first", start: 0, loop: "loop" }];
+      const [sFile, lFile, fFile, tFile, ...cFiles] = await Promise.all([
+        ...["song", "logo", "font", "titlefont"].map((k) => projects.getMedia(p, k)),
+        ...infos.map((c) => projects.getMedia(p, old ? "visual" : `clip-${c.id}`)),
       ]);
-      const fontId = p.doc.fontId && isUserFont(p.doc.fontId) ? p.doc.fontId : undefined;
-      if (fFile && fontId) {
+      const restore = async (id: unknown, f: File | null) => {
+        if (!f || typeof id !== "string" || !isUserFont(id)) return undefined;
         try {
-          const f = await restoreUserFont(fontId, fFile);
-          setUserFonts((list) => [...list.filter((x) => x.id !== f.id), f]);
+          const font = await restoreUserFont(id, f);
+          setUserFonts((list) => [...list.filter((x) => x.id !== font.id), font]);
         } catch {
-          // The captions fall back to a standard font.
+          // The text falls back to a standard font.
         }
-      }
-      if (seq !== openSeq.current) return ""; // you picked something else meanwhile
-      const next: Work = {
-        aspect: p.doc.aspect in DIMS ? (p.doc.aspect as Aspect) : "1:1",
-        language: LANGS.some(([v]) => v === p.doc.language) ? p.doc.language : "en",
-        lyrics: typeof p.doc.lyrics === "string" ? p.doc.lyrics : "",
-        presetName: typeof p.doc.presetName === "string" ? p.doc.presetName.slice(0, 60) : "Default",
-        settings: normalizeSettings(p.doc.settings),
+        return id;
       };
-      const shown = vFile ? await loadVisual(vFile) : (visualSeq.current++, clearVisual(), true);
-      if (!shown) clearVisual();
+      const fontId = await restore(doc.fontId, fFile);
+      const titleFontId = await restore(doc.titleFontId, tFile);
+      const list = infos.flatMap((info, i) => (cFiles[i] ? [{ file: cFiles[i], info }] : []));
+      const { ok, bad } = await openClips(list);
+      const logoEl = lFile && (await openVisual(lFile, false));
+      if (seq !== openSeq.current) {
+        ok.forEach((c) => closeVisual(c.el)); // you picked something else meanwhile
+        return "";
+      }
+      clipSeq.current++;
+      const edits = normalizeSections(doc.sections);
+      const next: Work = {
+        aspect: (doc.aspect as Aspect) in DIMS ? (doc.aspect as Aspect) : "1:1",
+        language: LANGS.some(([v]) => v === doc.language) ? doc.language : "en",
+        lyrics: typeof doc.lyrics === "string" ? doc.lyrics : "",
+        presetName: typeof doc.presetName === "string" ? doc.presetName.slice(0, 60) : "Default",
+        settings: normalizeSettings(doc.settings),
+        clips: infos,
+        plan: normalizePlan(doc.plan),
+        titles: normalizeTitles(doc.titles),
+        sections: edits.length ? edits : null,
+        range: normalizeRange(doc.range),
+        prefs: normalizePrefs(doc.prefs),
+      };
+      clips.forEach(dropClip);
+      if (logo) closeVisual(logo.el);
+      setClips(ok);
+      setClipMsg("");
+      setLogo(lFile && logoEl instanceof HTMLImageElement ? { file: lFile, el: logoEl } : null);
       replaceSong(sFile, next.lyrics);
       setAspect(next.aspect);
       setLanguage(next.language);
       setPresetName(next.presetName);
       setSettings(next.settings);
+      setPlan(next.plan);
+      setTitles(next.titles);
+      setSectionEdits(next.sections);
+      setRange(next.range);
+      setPrefs(next.prefs);
       setPresetMsg("");
-      setProject({ id: p.id, name: p.name, key: docKey(next), visual: vFile, song: sFile, fontId });
+      const held: Record<MediaKind, File> = Object.fromEntries(list.map((c) => [`clip-${c.info.id}`, c.file]));
+      if (sFile) held.song = sFile;
+      if (lFile) held.logo = lFile;
+      // An older project's picture has a new name now, so the next save sends it again.
+      setProject({ id: p.id, name: p.name, key: docKey(next), files: held, fontId, titleFontId });
+      // The smooth versions aren't stored; make them again.
+      ok.filter((c) => c.loop === "smooth" || c.loop === "bounce").forEach((c) => void makeLoop(c, c.loop));
       projects.rememberProject(p.id);
-      setStatus(shown ? `Opened “${p.name}”.` : `Opened “${p.name}”, but its image or video couldn't be shown.`);
+      setStatus(bad.length ? `Opened “${p.name}”, but couldn't show ${bad.join(", ")}.` : `Opened “${p.name}”.`);
       return "";
     } catch (err) {
       if (err instanceof projects.ProjectError && err.status === 404 && projects.lastProjectId() === id) projects.rememberProject(null);
@@ -522,8 +700,14 @@ export default function Studio() {
   /** Clears the media and lyrics. The look stays, so a new song can start from it. */
   function newProject() {
     openSeq.current++;
-    visualSeq.current++;
-    clearVisual();
+    clipSeq.current++;
+    clips.forEach(dropClip);
+    setClips([]);
+    setClipMsg("");
+    if (logo) closeVisual(logo.el);
+    setLogo(null);
+    setTitles((t) => ({ ...t, title: "" })); // the artist usually stays the same
+    setRange({ on: false, from: 0, to: 30 });
     replaceSong(null, "");
     setProject(null);
     projects.rememberProject(null);
@@ -545,7 +729,7 @@ export default function Studio() {
   const saveShortcut = useRef(() => {});
   useEffect(() => {
     saveShortcut.current = () => {
-      if (projectBusy || exp.phase === "recording" || exp.phase === "converting") return;
+      if (projectBusy || exp.phase !== "idle") return;
       if (project) void storeProject(project.name, false);
       else setProjectsOpen(true);
     };
@@ -562,11 +746,11 @@ export default function Studio() {
 
   // Ask before closing the page on unsaved work.
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && exp.phase === "idle") return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  }, [dirty, exp.phase]);
 
   function tapSync() {
     const audio = audioRef.current;
@@ -583,6 +767,81 @@ export default function Studio() {
     if (audioRef.current) audioRef.current.currentTime = 0;
   }
 
+  function addFile(blob: Blob, name: string, detail = "") {
+    const size = `${(blob.size / 1048576).toFixed(1)} MB`;
+    setFiles((list) => [{ url: URL.createObjectURL(blob), name, detail: detail ? `${size}. ${detail}` : size }, ...list]);
+  }
+  function clearFiles() {
+    files.forEach((f) => URL.revokeObjectURL(f.url));
+    setFiles([]);
+  }
+  const fileName = (a: Aspect) => `${baseName(song?.name ?? "")}${range.on ? "-clip" : ""}-${a.replace(":", "x")}`;
+
+  /** Makes the MP4s without playing the song. */
+  async function startExport() {
+    const buf = songBuf.current;
+    const vis = visRef.current;
+    if (!buf || !vis || !analysis) return setStatus("Still reading the song. Try again in a moment.");
+    if (clips.some((c) => c.preparing)) return setStatus("A clip is still being prepared. Try again in a moment.");
+    const ctl = new AbortController();
+    expAbort.current = ctl;
+    audioRef.current?.pause();
+    clearFiles();
+    const list = [aspect, ...prefs.also.filter((a) => a !== aspect)];
+    const started = performance.now();
+    setExp({ phase: "exporting", done: 0, total: 1, label: "Getting ready" });
+    vis.hold = true; // the preview gives the graphics chip to the export
+    try {
+      await document.fonts.ready;
+      const ready = await Promise.all(clips.map((c) => forExport(c, ctl.signal)));
+      ctl.signal.throwIfAborted();
+      for (const [i, a] of list.entries()) {
+        let last = 0;
+        const blob = await exportVideo({
+          song: buf,
+          from: range.on ? range.from : 0,
+          to: range.on ? range.to : buf.duration,
+          width: DIMS[a][0],
+          height: DIMS[a][1],
+          fps: prefs.fps,
+          fadeOut: prefs.fadeOut,
+          settings,
+          lines: parseLrc(lyrics),
+          clips: clips.map((c, j) => ({ info: { id: c.id, start: c.start, loop: c.loop }, file: ready[j], video: c.video })),
+          plan,
+          beats: analysis.beats,
+          sections,
+          titles,
+          logo: logo?.el ?? null,
+          fontFor: fontFamilyFor,
+          name: fileName(a),
+          signal: ctl.signal,
+          onProgress: (done, total) => {
+            const now = performance.now();
+            if (now - last < 200 && done < total) return;
+            last = now;
+            const all = i * total + done;
+            const left = now - started > 2000 ? ((now - started) / 1000 / all) * (list.length * total - all) : undefined;
+            setExp({ phase: "exporting", label: list.length > 1 ? `Exporting ${a}` : "Exporting", done: all, total: list.length * total, left });
+          },
+        });
+        addFile(blob, `${fileName(a)}.mp4`);
+      }
+      const msg = `${list.length > 1 ? `Your ${list.length} videos are` : "Your video is"} ready. It took ${Math.max(1, Math.round((performance.now() - started) / 1000))}s.`;
+      setExp({ phase: "idle", msg });
+      setStatus(msg);
+      patchUi({ tab: "output", inspectorOpen: true });
+    } catch (err) {
+      const msg = ctl.signal.aborted ? "Export cancelled." : `The export stopped. ${err instanceof Error ? err.message : ""}`.trim();
+      if (!ctl.signal.aborted) console.error("beat-pulse export", err);
+      setExp({ phase: "idle", msg, error: !ctl.signal.aborted });
+      setStatus(msg);
+    } finally {
+      vis.hold = false;
+      expAbort.current = null;
+    }
+  }
+
   async function startRecording() {
     const audio = audioRef.current;
     const vis = visRef.current;
@@ -594,39 +853,38 @@ export default function Studio() {
       return setStatus(err instanceof Error ? err.message : "Recording is not available.");
     }
     recRef.current = session;
-    if (exp.url) URL.revokeObjectURL(exp.url);
+    clearFiles();
     setExp({ phase: "recording" });
-    setStatus("Recording. It stops when the song ends, or press Stop.");
-    audio.currentTime = 0;
+    setStatus(`Recording. It stops when the ${range.on ? "section" : "song"} ends, or press Stop.`);
+    audio.currentTime = range.on ? range.from : 0;
     try {
       await audio.play();
     } catch {
       session.stop();
       setStatus("The song couldn't start playing, so recording stopped.");
     }
+    const end = range.on ? setInterval(() => audio.currentTime >= range.to && stopRecording(), 20) : undefined;
     const raw = await session.done;
+    clearInterval(end);
     recRef.current = null;
     setExp({ phase: "converting" });
     setStatus("Making the MP4…");
-    const name = `${baseName(song.name)}-pulse`;
+    const name = fileName(aspect);
     try {
       const body = new FormData();
       body.append("video", raw, raw.type.includes("mp4") ? "in.mp4" : "in.webm");
       body.append("name", name);
       const res = await fetch("/api/beat-pulse/convert", { method: "POST", body });
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message || "Conversion failed.");
-      const mp4 = await res.blob();
-      setExp({ phase: "ready", url: URL.createObjectURL(mp4), name: `${name}.mp4`, msg: `${(mp4.size / 1048576).toFixed(1)} MB MP4` });
+      addFile(await res.blob(), `${name}.mp4`);
+      setExp({ phase: "idle", msg: "Your MP4 is ready." });
       setStatus("Your MP4 is ready.");
     } catch (err) {
       // Fall back to the browser's own recording so nothing is lost.
       const ext = raw.type.includes("mp4") ? "mp4" : "webm";
-      setExp({
-        phase: "error",
-        url: URL.createObjectURL(raw),
-        name: `${name}.${ext}`,
-        msg: `${err instanceof Error ? err.message : "Conversion failed."} You can still download the original ${ext.toUpperCase()}.`,
-      });
+      const msg = err instanceof Error ? err.message : "Conversion failed.";
+      addFile(raw, `${name}.${ext}`, `The original ${ext.toUpperCase()} recording.`);
+      setExp({ phase: "idle", error: true, msg: `${msg} You can still download the original ${ext.toUpperCase()}.` });
       setStatus("The MP4 step failed.");
     }
   }
@@ -647,6 +905,18 @@ export default function Studio() {
     }
   }, [ui]);
   const setLevel = useCallback((v: number) => visRef.current?.setMonitorLevel(v), []);
+
+  // "Play this section" stops at the section's end.
+  const stopAt = useRef<number | null>(null);
+  useEffect(() => {
+    const id = setInterval(() => {
+      const a = audioRef.current;
+      if (!a || stopAt.current === null) return;
+      if (a.currentTime >= stopAt.current) a.pause();
+      if (a.paused || a.currentTime >= stopAt.current) stopAt.current = null;
+    }, 30);
+    return () => clearInterval(id);
+  }, []);
 
   // Space plays and pauses, unless you're typing or pressing a button.
   useEffect(() => {
@@ -703,6 +973,10 @@ export default function Studio() {
   const [cw, ch] = DIMS[aspect];
   const recording = exp.phase === "recording";
   const converting = exp.phase === "converting";
+  const busy = exp.phase !== "idle";
+  const fast = canExportFast();
+  const now = () => audioRef.current?.currentTime ?? 0;
+  const songBase = song ? song.name.replace(/\.[^.]+$/, "") : "";
   const timedCount = ls.filter((l) => l.t != null && l.text).length;
 
   const settingParam = (k: NumSettingKey, label: string, min: number, max: number, step = 1, unit = "", tip?: string, format?: (v: number) => string) => (
@@ -716,32 +990,37 @@ export default function Studio() {
         <Icon name="stop" size={11} className="text-[var(--bp-rec)]" />
         Stop
       </button>
+    ) : exp.phase === "exporting" ? (
+      <button type="button" onClick={() => expAbort.current?.abort()} className={`bp-btn ${wide ? "h-8 w-full" : ""}`} data-tip="Stop the export" data-tip-align="end">
+        <Icon name="stop" size={11} className="text-[var(--bp-rec)]" />
+        Cancel <span className="bp-num">{Math.floor((100 * (exp.done ?? 0)) / (exp.total || 1))}%</span>
+      </button>
     ) : (
       <button
         type="button"
-        onClick={startRecording}
-        disabled={converting || !song}
+        onClick={fast ? startExport : startRecording}
+        disabled={busy || !song || (fast && !analysis)}
         className={`bp-btn bp-btn-rec ${wide ? "h-8 w-full" : ""}`}
-        data-tip={!song ? "Add a song first" : "Plays the song from the start and records it"}
+        data-tip={!song ? "Add a song first" : fast ? `Makes an MP4 of ${range.on ? "the chosen section" : "the whole song"}` : "Plays the song from the start and records it"}
         data-tip-align="end"
       >
-        <Icon name="record" size={11} />
-        {converting ? "Making MP4…" : "Record"}
+        <Icon name={fast ? "film" : "record"} size={fast ? 13 : 11} />
+        {converting ? "Making MP4…" : fast ? "Export" : "Record"}
       </button>
     );
 
   const visualPicker = (cls: string, text: React.ReactNode) => (
-    <label className={cls} data-tip={imageName ? `Image or video: ${imageName}` : "Add an image or video (JPG, PNG, MP4, MOV)"}>
+    <label className={cls} data-tip={clips.length > 1 ? "Add more. Arrange them in the Scene tab" : clips.length ? `Change ${clips[0].file.name}` : "Add images or videos (JPG, PNG, MP4, MOV)"}>
       <Icon name="image" size={13} className="shrink-0 text-[var(--bp-text-2)]" />
       {text}
-      <input type="file" accept="image/*,video/*" onChange={onVisual} className="absolute size-px opacity-0" />
+      <input type="file" multiple disabled={busy} accept="image/*,video/*" onChange={onVisual} className="absolute size-px opacity-0" />
     </label>
   );
   const songPicker = (cls: string, text: React.ReactNode) => (
     <label className={cls} data-tip={song ? `Song: ${song.name}` : "Add a song (MP3, WAV, M4A, or a video's sound)"}>
       <Icon name="music" size={13} className="shrink-0 text-[var(--bp-text-2)]" />
       {text}
-      <input type="file" accept="audio/*,video/*" onChange={onSong} className="absolute size-px opacity-0" />
+      <input type="file" disabled={busy} accept="audio/*,video/*" onChange={onSong} className="absolute size-px opacity-0" />
     </label>
   );
 
@@ -866,13 +1145,30 @@ export default function Studio() {
   const sceneTab = (
     <>
       <Section id="scene-media" title="Media">
-        {visualPicker(
-          "bp-btn relative h-8 justify-start",
-          <span className="min-w-0 truncate">{imageName || "Add image or video…"}</span>,
-        )}
+        <ClipsPanel
+          clips={clips}
+          onChange={changeClip}
+          onMove={moveClip}
+          onRemove={removeClip}
+          onAdd={(list) => void addClips(list, false)}
+          plan={plan}
+          onPlan={(p) => setPlan((s) => ({ ...s, ...p }))}
+          duration={analysis?.duration ?? 0}
+          now={now}
+          message={clipMsg}
+          disabled={busy}
+        />
         {songPicker("bp-btn relative h-8 justify-start", <span className="min-w-0 truncate">{song?.name || "Add song…"}</span>)}
         <Hint>Adding a song finds its lyrics automatically.</Hint>
       </Section>
+      <TitlesPanel
+        titles={titles}
+        patch={(p) => setTitles((s) => ({ ...s, ...p }))}
+        userFonts={userFonts}
+        logoName={logo?.file.name ?? ""}
+        onLogo={(f) => void changeLogo(f)}
+        songName={songBase}
+      />
       <Section id="scene-layout" title="Layout">
         <Row label="Layout">
           <Segmented
@@ -991,6 +1287,36 @@ export default function Studio() {
         {settingParam("master", "Master", 0, 150, 1, "%", "Scales every effect at once")}
         {settingParam("sensitivity", "Hit sensitivity", 0, 100, 1, "", "Higher catches softer drum hits")}
       </Section>
+      <Section id="motion-song" title="Follow the song">
+        {settingParam("follow", "Amount", 0, 100, 1, "", "Calms the effects in quiet parts and builds them up in the peaks", offIfZero)}
+        <Hint>
+          {!analysis
+            ? "Calms the effects in quiet parts and builds them up in the peaks. Add a song to find its parts."
+            : `${sections.length === 1 ? "This song sounds even all the way through" : `Found ${sections.length} parts`}. Click a coloured label under the waveform to change it between quiet, steady and peak.`}
+        </Hint>
+        {analysis && (
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              className="bp-btn"
+              data-tip="Starts a new part where the song is now"
+              onClick={() => {
+                const t = Math.round(now() * 100) / 100;
+                if (sections.some((x) => Math.abs(x.t - t) < 0.5)) return;
+                const i = indexAt(sections.map((x) => x.t), t);
+                setSectionEdits([...sections.slice(0, i + 1), { t, level: sections[i]?.level ?? "steady" }, ...sections.slice(i + 1)]);
+              }}
+            >
+              <Icon name="plus" size={13} />
+              Split here
+            </button>
+            <button type="button" className="bp-btn" disabled={!sectionEdits} onClick={() => setSectionEdits(null)} data-tip="Goes back to the parts found automatically">
+              <Icon name="reset" size={13} />
+              Undo changes
+            </button>
+          </div>
+        )}
+      </Section>
       <Section id="motion-feel" title="Feel">
         {settingParam("snap", "Snap", 0, 100, 1, "", "How fast effects hit their peak")}
         {settingParam("release", "Release", 60, 1000, 10, " ms", "How long a hit takes to fade")}
@@ -1026,39 +1352,35 @@ export default function Studio() {
   );
 
   const outputTab = (
-    <>
-      <Section id="out-record" title="Record">
-        <Row label="Format">
-          <Segmented
-            label="Format"
-            value={aspect}
-            disabled={recording}
-            options={[
-              ["1:1", "1:1", "Square, 1080 × 1080"],
-              ["9:16", "9:16", "Story, 1080 × 1920"],
-              ["16:9", "16:9", "Wide, 1920 × 1080"],
-            ] as const}
-            onChange={(v: Aspect) => setAspect(v)}
-          />
-        </Row>
-        {recording && <Hint>Format is locked while recording.</Hint>}
-        {recordButton(true)}
-        <Hint>Recording plays the song from the start in real time and stops when it ends. It is then turned into a standard MP4 on this Mac.</Hint>
-      </Section>
-      <Section id="out-file" title="Last export">
-        {!exp.url && <Hint>{converting ? "Making the MP4…" : "Nothing recorded yet."}</Hint>}
-        {exp.url && (exp.phase === "ready" || exp.phase === "error") && (
-          <>
-            <a href={exp.url} download={exp.name} className="bp-btn bp-btn-primary h-8 no-underline">
-              <Icon name="download" size={13} />
-              <span className="min-w-0 truncate">Download {exp.name}</span>
-            </a>
-            <Hint tone={exp.phase === "error" ? "error" : undefined}>{exp.msg}</Hint>
-            <video src={exp.url} controls playsInline className="max-h-[220px] w-full rounded-[var(--bp-r)] bg-black" />
-          </>
-        )}
-      </Section>
-    </>
+    <ExportPanel
+      aspect={aspect}
+      onAspect={setAspect}
+      prefs={prefs}
+      onPrefs={(p) => setPrefs((s) => ({ ...s, ...p }))}
+      range={range}
+      onRange={setRange}
+      analysis={analysis}
+      now={now}
+      onHook={(len) => {
+        if (!analysis) return;
+        const from = Math.round(findHook(analysis, sections, len) * 100) / 100;
+        setRange({ on: true, from, to: Math.min(analysis.duration, from + len) });
+        if (audioRef.current) audioRef.current.currentTime = from;
+      }}
+      onListen={() => {
+        const a = audioRef.current;
+        if (!a) return;
+        a.currentTime = range.from;
+        stopAt.current = range.to;
+        void a.play().catch(() => {});
+      }}
+      exp={exp}
+      files={files}
+      fast={fast}
+      button={recordButton(true)}
+      onRecord={startRecording}
+      canRecord={!!song}
+    />
   );
 
   const TABS: [TabId, string, IconName, React.ReactNode][] = [
@@ -1142,10 +1464,10 @@ export default function Studio() {
           open={projectsOpen}
           onOpenChange={setProjectsOpen}
           current={project}
-          suggestedName={song ? song.name.replace(/\.[^.]+$/, "").slice(0, 60) : ""}
+          suggestedName={songBase.slice(0, 60)}
           dirty={dirty}
           busy={projectBusy}
-          locked={recording || converting ? "Wait until the recording and MP4 are finished." : ""}
+          locked={busy ? "Wait until the video is finished." : ""}
           onSave={storeProject}
           onOpen={openProject}
           onDelete={removeProject}
@@ -1153,18 +1475,18 @@ export default function Studio() {
         />
         <div className="hidden h-5 w-px bg-[var(--bp-border-strong)] sm:block" />
         <div className="flex min-w-0 items-center gap-1.5">
-          {visualPicker("bp-btn relative max-w-[200px]", <span className="min-w-0 truncate">{imageName || "Image or video"}</span>)}
+          {visualPicker("bp-btn relative max-w-[200px]", <span className="min-w-0 truncate">{clips.length > 1 ? `${clips.length} clips` : (clips[0]?.file.name ?? "Image or video")}</span>)}
           {songPicker("bp-btn relative max-w-[200px]", <span className="min-w-0 truncate">{song?.name || "Song"}</span>)}
         </div>
         <div className="w-[168px]">
           <Segmented
             label="Format"
             value={aspect}
-            disabled={recording}
+            disabled={busy}
             options={[
-              ["1:1", "1:1", recording ? "Locked while recording" : "Square, 1080 × 1080"],
-              ["9:16", "9:16", recording ? "Locked while recording" : "Story, 1080 × 1920"],
-              ["16:9", "16:9", recording ? "Locked while recording" : "Wide, 1920 × 1080"],
+              ["1:1", "1:1", busy ? "Locked while exporting" : "Square, 1080 × 1080"],
+              ["9:16", "9:16", busy ? "Locked while exporting" : "Story, 1080 × 1920"],
+              ["16:9", "16:9", busy ? "Locked while exporting" : "Wide, 1920 × 1080"],
             ] as const}
             onChange={(v: Aspect) => setAspect(v)}
           />
@@ -1184,7 +1506,7 @@ export default function Studio() {
             ))}
           </div>
           <div className="flex items-baseline gap-1 rounded-[var(--bp-r)] border border-[var(--bp-border)] bg-[var(--bp-field)] px-2 py-0.5" data-tip="Tempo, found from the kick drum">
-            <span className="bp-num min-w-[26px] text-right text-[13px] font-semibold">{bpm || "—"}</span>
+            <span className="bp-num min-w-[26px] text-right text-[13px] font-semibold">{analysis?.bpm || bpm || "—"}</span>
             <span className="text-[10px] font-semibold text-[var(--bp-text-3)]">BPM</span>
           </div>
           <div className="hidden h-5 w-px bg-[var(--bp-border-strong)] sm:block" />
@@ -1230,6 +1552,14 @@ export default function Studio() {
                 {cw} × {ch} · {aspect}
               </span>
             </div>
+            {exp.phase === "exporting" && (
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70">
+                <span className="bp-num text-[13px] font-semibold">{exportLabel(exp)}</span>
+                <span className="h-1.5 w-[220px] overflow-hidden rounded-full bg-[var(--bp-track)]">
+                  <span className="block h-full bg-[var(--bp-accent)]" style={{ width: `${(100 * (exp.done ?? 0)) / (exp.total || 1)}%` }} />
+                </span>
+              </div>
+            )}
             {(recording || converting) && (
               <div className="pointer-events-none absolute right-2.5 top-2.5 flex items-center gap-1.5 rounded-[3px] bg-black/65 px-2 py-1 text-[10.5px] font-semibold tracking-[0.06em]">
                 {recording ? (
@@ -1245,7 +1575,7 @@ export default function Studio() {
                 )}
               </div>
             )}
-            {!song && !imageName && (
+            {!song && !clips.length && (
               <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-[var(--bp-r-lg)] border border-[var(--bp-border-strong)] bg-[var(--bp-panel)]/95 p-1.5 shadow-lg">
                 {visualPicker("bp-btn relative", "Add image or video")}
                 {songPicker("bp-btn relative", "Add song")}
@@ -1263,7 +1593,19 @@ export default function Studio() {
               if (recRef.current) stopRecording();
             }}
           />
-          <Transport audioRef={audioRef} hasSong={!!song} recording={recording} onLevel={setLevel} />
+          {song && (
+            <Timeline
+              audioRef={audioRef}
+              analysis={analysis}
+              sections={sections}
+              onSections={setSectionEdits}
+              marks={clips.length > 1 && plan.mode === "times" ? [...clips].sort((a, b) => a.start - b.start).map((c, i) => ({ t: i ? c.start : 0, label: c.file.name })) : []}
+              range={range}
+              onRange={setRange}
+              disabled={busy}
+            />
+          )}
+          <Transport audioRef={audioRef} hasSong={!!song} recording={busy} onLevel={setLevel} />
 
           {/* ---- lyrics dock ---- */}
           {ui.lyricsOpen && (
@@ -1488,10 +1830,12 @@ function loadUi(): UiPrefs {
 
 // ---- captions ----
 
-/** A look's settings with the caption settings taken from the current ones. */
+/** A look's settings with the caption and song-section settings taken from the current ones. */
 function keepCaptions(look: Settings, cur: Settings): Settings {
-  return { ...look, showLyrics: cur.showLyrics, lyricPos: cur.lyricPos, lyricSize: cur.lyricSize, lyricStyle: cur.lyricStyle };
+  return { ...look, follow: cur.follow, showLyrics: cur.showLyrics, lyricPos: cur.lyricPos, lyricSize: cur.lyricSize, lyricStyle: cur.lyricStyle };
 }
+
+const NO_SECTIONS: SongSection[] = [];
 
 const familyCache = new Map<string, string>();
 /** CSS font-family list for a caption font id, for drawing on the canvas. */

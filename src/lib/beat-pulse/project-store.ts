@@ -10,7 +10,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { safeExt } from "./local-tools";
-import { MEDIA_KINDS, type MediaInfo, type MediaKind, type Project, type ProjectDoc, type ProjectSummary } from "./project-types";
+import { isMediaKind, type MediaInfo, type MediaKind, type Project, type ProjectDoc, type ProjectSummary } from "./project-types";
 
 const ROOT = process.env.BEAT_PULSE_PROJECTS_DIR || path.join(homedir(), "Movies", "Beat Pulse Projects");
 const ID = /^[a-z0-9][a-z0-9-]{0,60}$/;
@@ -35,9 +35,8 @@ async function readStored(id: string): Promise<Stored | null> {
 
 function toProject(id: string, s: Stored): Project {
   const media: Project["media"] = {};
-  for (const k of MEDIA_KINDS) {
-    const m = s.media[k];
-    if (m) media[k] = { name: m.name, type: m.type, size: m.size };
+  for (const [k, m] of Object.entries(s.media)) {
+    if (m && isMediaKind(k)) media[k] = { name: m.name, type: m.type, size: m.size };
   }
   return { id, name: s.name, savedAt: s.savedAt, doc: s.doc, media };
 }
@@ -51,7 +50,7 @@ export async function listProjects(): Promise<ProjectSummary[]> {
   const all = await Promise.all(
     names.filter(validId).map(async (id) => {
       const s = await readStored(id);
-      return s && { id, name: s.name, savedAt: s.savedAt, visual: s.media.visual?.name ?? null, song: s.media.song?.name ?? null };
+      return s && { id, name: s.name, savedAt: s.savedAt, song: s.media.song?.name ?? null };
     }),
   );
   return all.filter((p) => p !== null).sort((a, b) => b.savedAt - a.savedAt);
@@ -90,14 +89,14 @@ export async function saveProject(input: {
   const media: Stored["media"] = {};
   const written: string[] = [];
   try {
-    for (const k of MEDIA_KINDS) {
+    for (const k of new Set([...Object.keys(input.files), ...input.keep])) {
       const f = input.files[k];
       if (f) {
         const file = `${k}-${randomBytes(3).toString("hex")}.${safeExt(f.name, "bin")}`;
         written.push(file);
         await pipeline(Readable.fromWeb(f.stream() as unknown as NodeReadableStream), createWriteStream(path.join(dir, file)));
         media[k] = { name: f.name.slice(0, 200), type: f.type, size: f.size, file };
-      } else if (input.keep.includes(k) && old?.media[k]) {
+      } else if (old?.media[k]) {
         media[k] = old.media[k];
       }
     }
@@ -106,8 +105,8 @@ export async function saveProject(input: {
     await writeFile(tmp, JSON.stringify(stored, null, 2));
     await rename(tmp, path.join(dir, "project.json"));
     // Only now is the previous media safe to remove.
-    for (const k of MEDIA_KINDS) {
-      const was = old?.media[k]?.file;
+    for (const [k, m] of Object.entries(old?.media ?? {})) {
+      const was = m?.file;
       if (was && was !== media[k]?.file) await rm(path.join(dir, path.basename(was)), { force: true });
     }
     return toProject(id, stored);

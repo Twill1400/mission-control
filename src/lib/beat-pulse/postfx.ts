@@ -112,6 +112,11 @@ export class PostFX {
     return !!this.gl;
   }
 
+  /** Gives the graphics memory back straight away; browsers only allow a few of these at once. */
+  dispose() {
+    this.gl?.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+
   private init(gl: WebGLRenderingContext) {
     const compile = (type: number, src: string) => {
       const sh = gl.createShader(type)!;

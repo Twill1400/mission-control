@@ -16,6 +16,7 @@ export const DEFAULTS: Settings = {
   snap: 70,
   release: 280,
   bounce: 35,
+  follow: 0,
   effects: {
     zoom: { amount: 70, source: "kick" },
     breathe: { amount: 35, source: "volume" },
@@ -286,6 +287,7 @@ export function normalizeSettings(raw: unknown): Settings {
     snap: num(r.snap, 0, 100, D.snap),
     release: num(r.release, 60, 1000, D.release),
     bounce: num(r.bounce, 0, 100, D.bounce),
+    follow: num(r.follow, 0, 100, D.follow),
     effects,
     vignette: num(r.vignette, 0, 100, D.vignette),
     grain: num(r.grain, 0, 100, D.grain),

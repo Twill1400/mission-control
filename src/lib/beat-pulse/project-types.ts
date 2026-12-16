@@ -1,6 +1,7 @@
 // What a saved Beat Pulse project holds. Shared by the page and the server.
-export const MEDIA_KINDS = ["visual", "song", "font"] as const;
-export type MediaKind = (typeof MEDIA_KINDS)[number];
+/** A file in a project: "song", "font" (captions), "titlefont", "logo" or "clip-<id>". "visual" is the one picture of older projects. */
+export type MediaKind = string;
+export const isMediaKind = (k: unknown): k is MediaKind => typeof k === "string" && /^(visual|song|font|titlefont|logo|clip-[a-z0-9]{1,16})$/.test(k);
 
 /** The editable part. The page normalizes it on load, so old projects keep opening. */
 export type ProjectDoc = {
@@ -10,13 +11,19 @@ export type ProjectDoc = {
   presetName: string;
   settings: unknown;
   fontId?: string; // set when the captions use an uploaded font, which is saved too
+  titleFontId?: string;
+  clips?: unknown;
+  plan?: unknown;
+  titles?: unknown;
+  sections?: unknown; // only when changed by hand
+  range?: unknown;
+  prefs?: unknown;
 };
 export type MediaInfo = { name: string; type: string; size: number };
 export type ProjectSummary = {
   id: string;
   name: string;
   savedAt: number;
-  visual: string | null;
   song: string | null;
 };
 export type Project = { id: string; name: string; savedAt: number; doc: ProjectDoc; media: Partial<Record<MediaKind, MediaInfo>> };

@@ -1,8 +1,8 @@
 // GET lists saved projects. POST saves one: multipart fields "meta" (JSON:
-// id?, name, doc, keep) plus optional "visual", "song" and "font" files.
+// id?, name, doc, keep) plus a file for each new piece of media (see project-types.ts).
 import { errorResponse } from "@/lib/beat-pulse/local-tools";
 import { crossSite, listProjects, saveProject, validId } from "@/lib/beat-pulse/project-store";
-import { MEDIA_KINDS, type MediaKind, type ProjectDoc } from "@/lib/beat-pulse/project-types";
+import { isMediaKind, type MediaKind, type ProjectDoc } from "@/lib/beat-pulse/project-types";
 
 export const runtime = "nodejs";
 
@@ -35,11 +35,10 @@ export async function POST(request: Request) {
   if (!meta.doc || typeof meta.doc !== "object") return errorResponse(400, "bad_request", "That project couldn't be read.");
   const id = meta.id == null ? null : String(meta.id);
   if (id !== null && !validId(id)) return errorResponse(400, "bad_request", "Unknown project.");
-  const keep = MEDIA_KINDS.filter((k) => Array.isArray(meta.keep) && meta.keep.includes(k));
+  const keep = Array.isArray(meta.keep) ? meta.keep.filter(isMediaKind) : [];
   const files: Partial<Record<MediaKind, File>> = {};
-  for (const k of MEDIA_KINDS) {
-    const f = form.get(k);
-    if (!(f instanceof File)) continue;
+  for (const [k, f] of form) {
+    if (!isMediaKind(k) || !(f instanceof File)) continue;
     if (f.size > MAX_BYTES) return errorResponse(413, "too_large", `“${f.name}” is over 1 GB.`);
     files[k] = f;
   }

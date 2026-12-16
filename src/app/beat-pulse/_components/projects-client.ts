@@ -46,7 +46,7 @@ export async function saveProject(input: {
 }): Promise<Project> {
   const body = new FormData();
   body.append("meta", JSON.stringify({ id: input.id, name: input.name, doc: input.doc, keep: input.keep }));
-  for (const [kind, file] of Object.entries(input.files)) body.append(kind, file, file.name);
+  for (const [kind, file] of Object.entries(input.files)) if (file) body.append(kind, file, file.name);
   return (await (await call(BASE, { method: "POST", body })).json()).project;
 }
 

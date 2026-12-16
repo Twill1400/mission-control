@@ -4,6 +4,8 @@ import { applyCase, rgba, type LyricStyle } from "./lyric-style";
 import type { LyricLine } from "./lyrics";
 import { MilkdropLayer } from "./milkdrop";
 import { PostFX } from "./postfx";
+import { DEFAULT_PLAN, DEFAULT_TITLES, clipTime, pickClip, titleAlpha, type Pick, type Anchor, type ClipInfo, type ClipPlan, type Titles } from "./scene";
+import { sectionPower, type SongSection } from "./song-analysis";
 import { SpectrumLayer, type SpecRange, type SpectrumSettings } from "./spectrum";
 
 export type LyricPos = "top" | "middle" | "bottom";
@@ -32,6 +34,7 @@ export type Settings = {
   snap: number; // 0–100, how fast effects reach their peak
   release: number; // ms, how long a hit takes to fade
   bounce: number; // 0–100, spring overshoot
+  follow: number; // 0–100, how much effects ease off in quiet parts and build in the peaks
   effects: Record<EffectId, EffectSetting>;
   vignette: number; // 0–100
   grain: number; // 0–100, film grain
@@ -64,10 +67,31 @@ export type MilkdropStatus =
   | { state: "error"; message: string };
 
 export type Visual = HTMLImageElement | HTMLVideoElement;
+export type Clip = ClipInfo & { el: Visual };
+/** For exporting: the engine listens to this instead of the page's player, and is told the time. */
+export type OfflineSource = { ac: OfflineAudioContext; source: AudioNode };
 
 /** Pixel size of an image or a video frame (0 until it has loaded). */
 function sizeOf(v: Visual): [number, number] {
   return v instanceof HTMLVideoElement ? [v.videoWidth, v.videoHeight] : [v.naturalWidth, v.naturalHeight];
+}
+
+/** Moves a video to an exact time and waits until that picture is ready to draw. */
+function seekTo(v: HTMLVideoElement, t: number): Promise<void> {
+  if (Math.abs(v.currentTime - t) < 0.001 && v.readyState >= 2) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const done = () => {
+      clearTimeout(timer);
+      v.removeEventListener("seeked", done);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      v.removeEventListener("seeked", done);
+      reject(new Error("A video clip stopped responding."));
+    }, 10_000);
+    v.addEventListener("seeked", done);
+    v.currentTime = t;
+  });
 }
 
 type Particle = { x: number; y: number; vx: number; vy: number; life: number; decay: number; size: number };
@@ -140,8 +164,19 @@ class Band {
 export class Visualizer {
   settings: Settings;
   lines: LyricLine[] = [];
-  /** The picture or video shown in the frame. A video plays in time with the song. */
-  visual: Visual | null = null;
+  /** The pictures and videos shown in the frame. Videos play in time with the song. */
+  clips: Clip[] = [];
+  plan: ClipPlan = DEFAULT_PLAN;
+  beats: number[] = [];
+  sections: SongSection[] = [];
+  titles: Titles = DEFAULT_TITLES;
+  logo: HTMLImageElement | null = null;
+  /** The part of the song being shown, for titles that appear at the start and end. */
+  span: [number, number] = [0, Infinity];
+  /** 0–1, fades the whole frame to black. */
+  blackout = 0;
+  /** Skips drawing while an export needs the graphics chip. */
+  hold = false;
   onBpm: (bpm: number) => void = () => {};
   onMilkdrop: (status: MilkdropStatus) => void = () => {};
   /** Called when the engine picks a new MilkDrop preset itself (auto-cycle). */
@@ -160,14 +195,17 @@ export class Visualizer {
   private frame: HTMLCanvasElement; // 2D frame before post effects
   private overlay = document.createElement("canvas"); // lyrics, laid on after the effects so nothing distorts them
   private post: PostFX;
-  private bgCache: { key: string; canvas: HTMLCanvasElement } | null = null;
-  private audio: HTMLAudioElement;
-  private ac: AudioContext | null = null;
+  private bgCache = new WeakMap<Visual, { key: string; canvas: HTMLCanvasElement }>();
+  private audio: HTMLAudioElement | null;
+  private ac: BaseAudioContext | null = null;
+  private offline: OfflineSource | null;
+  private offT = 0; // song time and clock while exporting
+  private offMs = 0;
   private an: AnalyserNode | null = null;
   private monitor: GainNode | null = null; // speaker level only; analysis and recording don't pass through it
   private monitorLevel = 1;
   private dest: MediaStreamAudioDestinationNode | null = null;
-  private src: MediaElementAudioSourceNode | null = null;
+  private src: AudioNode | null = null;
   private md: MilkdropLayer | null = null;
   private mdLoading = false;
   private mdChangedAt = 0;
@@ -179,28 +217,78 @@ export class Visualizer {
   private beatTimes: number[] = [];
   private lastBpm = 0;
   private parts: Particle[] = [];
+  private scores: Partial<Record<Source, number>> = {}; // strongest jump since the last frame was painted
+  private power = 1; // what the song's current section does to every effect
   private raf = 0;
   private lastT = 0;
 
-  constructor(canvas: HTMLCanvasElement, audio: HTMLAudioElement, settings: Settings) {
+  constructor(canvas: HTMLCanvasElement, audio: HTMLAudioElement | null, settings: Settings, offline: OfflineSource | null = null) {
     this.canvas = canvas;
+    this.offline = offline;
     this.frame = document.createElement("canvas");
     this.post = new PostFX(canvas);
     this.audio = audio;
     this.settings = settings;
   }
 
+  /** Where we are in the song, in seconds. */
+  private get songTime() {
+    return this.offline ? this.offT : (this.audio?.currentTime ?? 0);
+  }
+  private get playing() {
+    return !!this.an && (!!this.offline || (!!this.audio && !this.audio.paused));
+  }
+  private clock() {
+    return this.offline ? this.offMs : performance.now();
+  }
+
   start() {
     const loop = (t: number) => {
-      this.draw(t);
-      this.raf = requestAnimationFrame(loop);
+      this.raf = requestAnimationFrame(loop); // first, so one bad frame can't stop the preview
+      if (!this.hold) this.draw(t);
     };
     this.raf = requestAnimationFrame(loop);
   }
 
   destroy() {
     cancelAnimationFrame(this.raf);
-    this.ac?.close();
+    if (this.ac instanceof AudioContext) void this.ac.close();
+  }
+
+  // ---- exporting: the caller moves the song forward and asks for each frame ----
+
+  /** Connects to the offline song and waits for anything that loads late. Call once before step(). */
+  async prepareOffline() {
+    this.buildGraph();
+    if (!this.settings.md) return;
+    const [w, h] = this.mdSize(this.canvas.width, this.canvas.height);
+    this.md = await MilkdropLayer.create(this.ac!, this.src!, w, h);
+    this.mdChangedAt = 0;
+  }
+
+  /** Listens to the song at time t, dt seconds after the last step. Effects are tuned for 60 steps a second. */
+  step(t: number, dt: number) {
+    this.offT = t;
+    this.offMs += dt * 1000;
+    this.analyse(this.canvas.width, this.canvas.height, dt);
+  }
+
+  /** Paints the frame for the last step, with every video on exactly the right picture. */
+  async frameAt(dt: number) {
+    const p = pickClip(this.clips, this.plan, this.offT, this.beats, this.sections);
+    for (const turn of p ? [p.cur, p.prev] : []) {
+      const clip = turn && this.clips[turn.i];
+      if (!clip || !(clip.el instanceof HTMLVideoElement)) continue;
+      await seekTo(clip.el, clipTime(clip, this.plan, turn, this.offT, clip.el.duration));
+    }
+    this.paint(dt, this.offMs / 1000);
+  }
+
+  /** Frees the graphics memory. Only for an engine with its own canvas. */
+  dispose() {
+    this.destroy();
+    this.post.dispose();
+    this.md?.dispose();
   }
 
   /** How loud the song plays through the speakers, 0–1. Recordings are not affected. */
@@ -212,25 +300,28 @@ export class Visualizer {
   /** Must run from a user gesture (play / record) the first time. */
   ensureAudio() {
     this.buildGraph();
-    void this.ac!.resume();
+    if (this.ac instanceof AudioContext) void this.ac.resume();
   }
 
   /** Creates the audio graph (suspended until ensureAudio). */
   private buildGraph() {
     if (!this.ac) {
-      const ac = new AudioContext();
-      const src = ac.createMediaElementSource(this.audio);
+      const live = this.offline ? null : new AudioContext();
+      const ac: BaseAudioContext = this.offline?.ac ?? live!;
+      const src: AudioNode = this.offline?.source ?? live!.createMediaElementSource(this.audio!);
       const an = ac.createAnalyser();
       an.fftSize = 2048;
       an.smoothingTimeConstant = 0.5;
       src.connect(an);
-      const monitor = ac.createGain();
-      monitor.gain.value = this.monitorLevel;
-      an.connect(monitor);
-      monitor.connect(ac.destination);
-      this.monitor = monitor;
-      this.dest = ac.createMediaStreamDestination();
-      src.connect(this.dest);
+      if (live) {
+        const monitor = live.createGain();
+        monitor.gain.value = this.monitorLevel;
+        an.connect(monitor);
+        monitor.connect(live.destination);
+        this.monitor = monitor;
+        this.dest = live.createMediaStreamDestination();
+        src.connect(this.dest);
+      } else an.connect(ac.destination); // keeps the offline song flowing
       this.freq = new Uint8Array(an.frequencyBinCount);
       const band = (type: BiquadFilterType | null, f: number, q: number, s: Source) => {
         const a = ac.createAnalyser();
@@ -243,6 +334,7 @@ export class Visualizer {
           src.connect(flt);
           flt.connect(a);
         } else src.connect(a);
+        if (!live) a.connect(ac.destination);
         this.inst[s] = new Band(a, MIN_GAP[s]);
       };
       band("lowpass", 150, 0.7, "kick"); // kick drum body
@@ -270,7 +362,7 @@ export class Visualizer {
     MilkdropLayer.create(this.ac!, this.src!, w, h)
       .then((layer) => {
         this.md = layer;
-        this.mdChangedAt = performance.now();
+        this.mdChangedAt = this.clock();
         this.onMilkdrop({ state: "ready", names: layer.names });
       })
       .catch((err) => {
@@ -283,13 +375,13 @@ export class Visualizer {
   }
 
   /** Draws the MilkDrop layer over what's already on the frame. */
-  private drawMilkdrop(g: CanvasRenderingContext2D, W: number, H: number, overlay: boolean) {
+  private drawMilkdrop(g: CanvasRenderingContext2D, W: number, H: number, overlay: boolean, dt: number) {
     const st = this.settings;
     if (!st.md) return;
     if (!this.md) return this.startMilkdrop(W, H);
     const md = this.md;
-    const now = performance.now();
-    if (st.mdCycle > 0 && !this.audio.paused && now - this.mdChangedAt > st.mdCycle * 1000) {
+    const now = this.clock();
+    if (st.mdCycle > 0 && this.playing && now - this.mdChangedAt > st.mdCycle * 1000) {
       const next = md.random(st.mdPreset);
       this.mdChangedAt = now;
       this.onMilkdropPreset(next);
@@ -300,7 +392,7 @@ export class Visualizer {
     }
     const [w, h] = this.mdSize(W, H);
     md.resize(w, h);
-    md.render();
+    md.render(this.offline ? dt : undefined);
     g.save();
     g.globalAlpha = st.mdOpacity / 100;
     g.globalCompositeOperation = overlay ? "screen" : "source-over";
@@ -360,15 +452,17 @@ export class Visualizer {
 
   private analyse(W: number, H: number, dt: number) {
     const st = this.settings;
-    const playing = !!this.an && !this.audio.paused;
+    const playing = this.playing;
+    this.power = 1 + (st.follow / 100) * (sectionPower(this.sections, this.songTime) - 1);
     if (playing && this.an) this.an.getByteFrequencyData(this.freq);
 
     // Instrument hits.
-    const now = performance.now();
+    const now = this.clock();
     const k = 2.0 - (st.sensitivity / 100) * 1.6;
     const decay = Math.exp(-dt / Math.max(0.03, st.release / 1000));
     const hits: Partial<Record<Source, boolean>> = {};
     for (const s of SOURCES) hits[s] = this.inst[s]?.update(now, k, decay, playing) ?? false;
+    for (const s of SOURCES) this.scores[s] = Math.max(this.scores[s] ?? 0, this.inst[s]?.score ?? 0);
     if (hits.kick) this.trackBpm(now);
     if (hits[st.effects.tilt.source]) this.tiltDir = -this.tiltDir;
     if (hits[st.effects.particles.source]) this.burst(W, H);
@@ -398,27 +492,47 @@ export class Visualizer {
     }
   }
 
-  /** Effect strength right now: spring position × its amount × master. */
+  /** Effect strength right now: spring position × its amount × master × the song section. */
   private fx(id: EffectId) {
+    return this.springs[id].x * this.amount(id);
+  }
+  /** How strong an effect is set to be, 0 and up. */
+  private amount(id: EffectId) {
     const st = this.settings;
-    return this.springs[id].x * (st.effects[id].amount / 100) * (st.master / 100);
+    return (st.effects[id].amount / 100) * (st.master / 100) * this.power;
   }
 
-  /** Plays the video with the song, looping it in time with the song's position. */
-  private syncVideo(v: HTMLVideoElement) {
-    const dur = v.duration;
-    if (!Number.isFinite(dur) || dur <= 0 || v.readyState < 1) return;
-    const target = this.audio.currentTime % dur;
-    const playing = !this.audio.paused && !!this.audio.src;
-    if (playing) {
-      if (v.paused) void v.play().catch(() => {});
-      // Correct drift, but don't fight the loop point.
-      const drift = Math.abs(v.currentTime - target);
-      if (drift > 0.3 && drift < dur - 0.3) v.currentTime = target;
-    } else {
-      if (!v.paused) v.pause();
-      if (this.audio.src && Math.abs(v.currentTime - target) > 0.05 && !v.seeking) v.currentTime = target;
-    }
+  /** Plays the videos on screen with the song, and lines up the one that's about to start. */
+  private syncVideos(p: Pick | null) {
+    const t = this.songTime;
+    const live = this.playing && !!this.audio?.src;
+    const soon = live && this.clips.length > 1 ? pickClip(this.clips, this.plan, t + 1, this.beats, this.sections)?.cur : null;
+    this.clips.forEach((clip, i) => {
+      const v = clip.el;
+      if (!(v instanceof HTMLVideoElement)) return;
+      const dur = v.duration;
+      if (!Number.isFinite(dur) || dur <= 0 || v.readyState < 1) return;
+      const turn = p?.cur.i === i ? p.cur : p?.prev?.i === i ? p.prev : null;
+      if (!turn) {
+        if (!v.paused) v.pause();
+        if (soon?.i === i && !v.seeking) {
+          const first = clipTime(clip, this.plan, soon, soon.since, dur);
+          if (Math.abs(v.currentTime - first) > 0.05) v.currentTime = first;
+        }
+        return;
+      }
+      const target = clipTime(clip, this.plan, turn, t, dur);
+      const held = clip.loop === "once" && target >= dur - 0.06;
+      if (live && !held) {
+        if (v.paused) void v.play().catch(() => {});
+        // Correct drift, but don't fight the loop point.
+        const drift = Math.abs(v.currentTime - target);
+        if (drift > 0.3 && (clip.loop === "once" || drift < dur - 0.3)) v.currentTime = target;
+      } else {
+        if (!v.paused) v.pause();
+        if (this.audio?.src && Math.abs(v.currentTime - target) > 0.05 && !v.seeking) v.currentTime = target;
+      }
+    });
   }
 
   /** A small, blurred copy of the visual for the card layout's background. Rebuilt when it changes (every frame for video). */
@@ -426,11 +540,12 @@ export class Visualizer {
     const blur = this.settings.bgBlur;
     const isVideo = img instanceof HTMLVideoElement;
     const key = `${img.src}|${blur}`;
-    if (!isVideo && this.bgCache?.key === key) return this.bgCache.canvas;
+    const had = this.bgCache.get(img);
+    if (!isVideo && had?.key === key) return had.canvas;
     const [iw, ih] = sizeOf(img);
     const w = isVideo ? 240 : 360;
     const h = Math.round((w * ih) / iw);
-    const c = this.bgCache?.canvas ?? document.createElement("canvas");
+    const c = had?.canvas ?? document.createElement("canvas");
     c.width = w;
     c.height = h;
     const g = c.getContext("2d")!;
@@ -440,7 +555,7 @@ export class Visualizer {
     const m = px * 3;
     g.drawImage(img, -m, -m, w + m * 2, h + m * 2);
     g.filter = "none";
-    this.bgCache = { key, canvas: c };
+    this.bgCache.set(img, { key, canvas: c });
     return c;
   }
 
@@ -450,6 +565,14 @@ export class Visualizer {
   }
 
   private draw(t: number) {
+    const dt = this.lastT ? Math.min(0.1, (t - this.lastT) / 1000) : 1 / 60;
+    this.lastT = t;
+    this.analyse(this.canvas.width, this.canvas.height, dt);
+    this.paint(dt, t / 1000);
+  }
+
+  /** Draws one frame. ts: a running clock in seconds, for slow drifts and noise. */
+  private paint(dt: number, ts: number) {
     const c = this.frame;
     if (c.width !== this.canvas.width || c.height !== this.canvas.height) {
       c.width = this.canvas.width;
@@ -457,13 +580,10 @@ export class Visualizer {
     }
     const g = c.getContext("2d");
     if (!g) return;
-    const dt = this.lastT ? Math.min(0.1, (t - this.lastT) / 1000) : 1 / 60;
-    this.lastT = t;
     const W = c.width;
     const H = c.height;
     const M = Math.min(W, H);
     const st = this.settings;
-    this.analyse(W, H, dt);
 
     g.globalAlpha = 1;
     g.globalCompositeOperation = "source-over";
@@ -476,68 +596,89 @@ export class Visualizer {
     const rot = this.tiltDir * 0.09 * this.fx("tilt");
     // Smooth noise instead of random jumps, so shake reads as camera motion.
     const sh = this.fx("shake") * M * 0.06;
-    const ts = t / 1000;
     const dx = sh * (Math.sin(ts * 37.1) * 0.6 + Math.sin(ts * 61.7 + 1.3) * 0.4);
     const dy = sh * (Math.sin(ts * 41.3 + 2.1) * 0.6 + Math.sin(ts * 53.9 + 0.7) * 0.4);
 
-    const img = this.visual && sizeOf(this.visual)[0] ? this.visual : null;
-    if (img instanceof HTMLVideoElement) this.syncVideo(img);
-    const [iw, ih] = img ? sizeOf(img) : [0, 0];
-    if (img && st.layout === "card") {
+    // The clip on screen, over the one it's fading from.
+    const pick = pickClip(this.clips, this.plan, this.songTime, this.beats, this.sections);
+    if (!this.offline) this.syncVideos(pick);
+    const layers: { img: Visual; alpha: number }[] = [];
+    if (pick) {
+      const add = (i: number, alpha: number) => {
+        const img = this.clips[i].el;
+        if (sizeOf(img)[0] && alpha > 0) layers.push({ img, alpha });
+      };
+      // Cards that keep each picture's own shape fade out as well, since they don't cover each other.
+      if (pick.prev) add(pick.prev.i, st.layout === "card" && st.cardShape === "image" ? 1 - pick.mix : 1);
+      add(pick.cur.i, layers.length ? pick.mix : 1);
+    }
+    if (layers.length && st.layout === "card") {
       // Background: blurred copy, slowly drifting, swelling with the music.
-      const bg = this.blurredBg(img);
       const drift = st.bgDrift / 100;
-      g.save();
-      g.translate(W / 2 + Math.sin(ts * 0.13) * W * 0.03 * drift, H / 2 + Math.cos(ts * 0.11) * H * 0.03 * drift);
-      g.rotate(Math.sin(ts * 0.07) * 0.03 * drift);
-      g.scale(1.12 + 0.06 * breathe + 0.04 * zoom, 1.12 + 0.06 * breathe + 0.04 * zoom);
-      this.drawCover(g, bg, bg.width, bg.height, W, H);
-      g.restore();
-      this.drawMilkdrop(g, W, H, false);
+      for (const { img } of layers) {
+        const bg = this.blurredBg(img);
+        g.save();
+        if (img !== layers[0].img && pick) g.globalAlpha = pick.mix;
+        g.translate(W / 2 + Math.sin(ts * 0.13) * W * 0.03 * drift, H / 2 + Math.cos(ts * 0.11) * H * 0.03 * drift);
+        g.rotate(Math.sin(ts * 0.07) * 0.03 * drift);
+        g.scale(1.12 + 0.06 * breathe + 0.04 * zoom, 1.12 + 0.06 * breathe + 0.04 * zoom);
+        this.drawCover(g, bg, bg.width, bg.height, W, H);
+        g.restore();
+      }
+      this.drawMilkdrop(g, W, H, false, dt);
       if (st.bgDim > 0) {
         g.fillStyle = `rgba(0,0,0,${st.bgDim / 100})`;
         g.fillRect(0, 0, W, H);
       }
-      // Card: the sharp image inside cardSize% of the frame. Frame and square
-      // shapes crop the picture to fill the card; image keeps its own shape.
-      const box = st.cardSize / 100;
-      let cw: number;
-      let ch: number;
-      if (st.cardShape === "image") {
-        const fit = Math.min((W * box) / iw, (H * box) / ih);
-        cw = iw * fit;
-        ch = ih * fit;
-      } else if (st.cardShape === "square") {
-        cw = ch = Math.min(W, H) * box;
-      } else {
-        cw = W * box;
-        ch = H * box;
+      for (const { img, alpha } of layers) {
+        const [iw, ih] = sizeOf(img);
+        // Card: the sharp image inside cardSize% of the frame. Frame and square
+        // shapes crop the picture to fill the card; image keeps its own shape.
+        const box = st.cardSize / 100;
+        let cw: number;
+        let ch: number;
+        if (st.cardShape === "image") {
+          const fit = Math.min((W * box) / iw, (H * box) / ih);
+          cw = iw * fit;
+          ch = ih * fit;
+        } else if (st.cardShape === "square") {
+          cw = ch = Math.min(W, H) * box;
+        } else {
+          cw = W * box;
+          ch = H * box;
+        }
+        const cover = Math.max(cw / iw, ch / ih);
+        const rad = (Math.min(cw, ch) * st.cardRadius) / 100;
+        g.save();
+        g.globalAlpha = alpha;
+        g.translate(W / 2 + dx, H / 2 + dy);
+        g.rotate(rot);
+        g.scale(sc, sc);
+        g.beginPath();
+        g.roundRect(-cw / 2, -ch / 2, cw, ch, rad);
+        if (img === layers[0].img || st.cardShape === "image") {
+          g.shadowColor = "rgba(0,0,0,0.55)";
+          g.shadowBlur = M * 0.06;
+          g.shadowOffsetY = M * 0.02;
+          g.fillStyle = "#000";
+          g.fill();
+          g.shadowColor = "transparent";
+        }
+        g.clip();
+        g.drawImage(img, (-iw * cover) / 2, (-ih * cover) / 2, iw * cover, ih * cover);
+        g.restore();
       }
-      const cover = Math.max(cw / iw, ch / ih);
-      const rad = (Math.min(cw, ch) * st.cardRadius) / 100;
-      g.save();
-      g.translate(W / 2 + dx, H / 2 + dy);
-      g.rotate(rot);
-      g.scale(sc, sc);
-      g.shadowColor = "rgba(0,0,0,0.55)";
-      g.shadowBlur = M * 0.06;
-      g.shadowOffsetY = M * 0.02;
-      g.fillStyle = "#000";
-      g.beginPath();
-      g.roundRect(-cw / 2, -ch / 2, cw, ch, rad);
-      g.fill();
-      g.shadowColor = "transparent";
-      g.clip();
-      g.drawImage(img, (-iw * cover) / 2, (-ih * cover) / 2, iw * cover, ih * cover);
-      g.restore();
     } else {
       g.save();
       g.translate(W / 2 + dx, H / 2 + dy);
       g.rotate(rot);
       g.scale(sc, sc);
-      if (img) {
-        this.drawCover(g, img, iw, ih, W, H);
-      } else {
+      for (const { img, alpha } of layers) {
+        g.globalAlpha = alpha;
+        this.drawCover(g, img, ...sizeOf(img), W, H);
+      }
+      g.globalAlpha = 1;
+      if (!layers.length && !this.offline) {
         g.strokeStyle = st.accent;
         g.lineWidth = M * 0.012;
         g.beginPath();
@@ -551,7 +692,7 @@ export class Visualizer {
       }
       g.restore();
       // Full frame: MilkDrop is screened over the image (or fills the frame when there's no image).
-      this.drawMilkdrop(g, W, H, !!img);
+      this.drawMilkdrop(g, W, H, layers.length > 0, dt);
     }
 
     if (st.vignette > 0) {
@@ -568,17 +709,18 @@ export class Visualizer {
       H,
       M,
       dt,
-      now: performance.now(),
-      playing: !!this.an && !this.audio.paused,
+      now: this.clock(),
+      playing: this.playing,
       freq: this.freq,
       binHz: this.ac ? this.ac.sampleRate / (this.an?.fftSize ?? 2048) : 23.4,
       wave: this.waveSource(sp.range),
-      score: this.inst[sp.beatSource]?.score ?? 0,
+      score: this.scores[sp.beatSource] ?? 0,
       minGap: MIN_GAP[sp.beatSource],
       release: st.release,
       zoom: sc,
     });
-    if (st.effects.particles.amount > 0) this.drawParticles(g, W, H, M);
+    this.scores = {};
+    if (st.effects.particles.amount > 0) this.drawParticles(g, W, H, M, dt);
     const flash = this.fx("flash");
     if (flash > 0.01) {
       g.globalCompositeOperation = "screen";
@@ -594,14 +736,20 @@ export class Visualizer {
       o.height = H;
     }
     const og = o.getContext("2d");
-    let lyricsOn = false;
+    let overlayOn = false;
     if (og) {
       og.clearRect(0, 0, W, H);
-      lyricsOn = this.drawLyrics(og, W, H, M);
+      const titled = this.drawTitles(og, W, H, M);
+      overlayOn = this.drawLyrics(og, W, H, M) || titled;
+      if (this.blackout > 0) {
+        og.fillStyle = `rgba(0,0,0,${Math.min(1, this.blackout)})`;
+        og.fillRect(0, 0, W, H);
+        overlayOn = true;
+      }
     }
 
     const pos = (id: EffectId) => Math.max(0, this.fx(id));
-    const glowAmt = (st.effects.glow.amount / 100) * (st.master / 100);
+    const glowAmt = this.amount("glow");
     this.post.render(c, {
       glow: glowAmt * 0.35 + 0.65 * pos("glow"),
       rgb: pos("rgb"),
@@ -609,11 +757,11 @@ export class Visualizer {
       blur: pos("blur"),
       grain: st.grain / 100,
       time: ts,
-    }, lyricsOn ? o : null);
+    }, overlayOn ? o : null);
   }
 
   private burst(W: number, H: number) {
-    const amt = (this.settings.effects.particles.amount / 100) * (this.settings.master / 100);
+    const amt = this.amount("particles");
     if (amt <= 0) return;
     const M = Math.min(W, H);
     const n = Math.round(10 + 60 * amt);
@@ -634,10 +782,11 @@ export class Visualizer {
     if (this.parts.length > 700) this.parts.splice(0, this.parts.length - 700);
   }
 
-  private drawParticles(g: CanvasRenderingContext2D, W: number, H: number, M: number) {
+  private drawParticles(g: CanvasRenderingContext2D, W: number, H: number, M: number, dt: number) {
+    const f = dt * 60; // speeds below are per frame at 60 fps
     const level = this.inst.volume?.level ?? 0;
-    const amt = (this.settings.effects.particles.amount / 100) * (this.settings.master / 100);
-    if (Math.random() < (0.15 + level * 0.6) * Math.min(1, amt * 1.5)) {
+    const amt = this.amount("particles");
+    if (Math.random() < (0.15 + level * 0.6) * Math.min(1, amt * 1.5) * f) {
       this.parts.push({
         x: Math.random() * W,
         y: H + 10,
@@ -652,11 +801,11 @@ export class Visualizer {
     g.globalCompositeOperation = "lighter";
     g.fillStyle = this.settings.accent;
     this.parts = this.parts.filter((q) => {
-      q.x += q.vx * boost;
-      q.y += q.vy * boost;
-      q.vx *= 0.985;
-      q.vy *= 0.985;
-      q.life -= q.decay;
+      q.x += q.vx * boost * f;
+      q.y += q.vy * boost * f;
+      q.vx *= 0.985 ** f;
+      q.vy *= 0.985 ** f;
+      q.life -= q.decay * f;
       if (q.life <= 0 || q.x < -20 || q.x > W + 20 || q.y < -20 || q.y > H + 40) return false;
       g.globalAlpha = Math.min(1, q.life * 1.2);
       g.beginPath();
@@ -676,11 +825,78 @@ export class Visualizer {
     return this.an;
   }
 
+  /** Space taken along the bottom by the spectrum, which text stays above. */
+  private bottomGap(M: number) {
+    const st = this.settings;
+    return SpectrumLayer.coversBottom(st.spec) ? M * 0.08 + (st.spec.height / 100) * M + M * 0.04 : M * 0.08;
+  }
+
+  /** Draws the title, artist and logo. Returns false when there's nothing to show. */
+  private drawTitles(g: CanvasRenderingContext2D, W: number, H: number, M: number): boolean {
+    const s = this.titles;
+    const pad = M * 0.07;
+    /** Top-left corner of a w × h block at one of the nine positions. */
+    const place = (a: Anchor, w: number, h: number): [number, number] => [
+      a === "tl" || a === "l" || a === "bl" ? pad : a === "t" || a === "c" || a === "b" ? (W - w) / 2 : W - pad - w,
+      a === "tl" || a === "t" || a === "tr" ? pad : a === "l" || a === "c" || a === "r" ? (H - h) / 2 : H - this.bottomGap(M) - h,
+    ];
+    let drew = false;
+    if (s.logoOn && this.logo?.naturalWidth) {
+      const k = ((s.logoSize / 100) * M) / Math.max(this.logo.naturalWidth, this.logo.naturalHeight);
+      const w = this.logo.naturalWidth * k;
+      const h = this.logo.naturalHeight * k;
+      g.globalAlpha = s.logoOpacity / 100;
+      g.drawImage(this.logo, ...place(s.logoPos, w, h), w, h);
+      g.globalAlpha = 1;
+      drew = true;
+    }
+    const title = s.title.trim();
+    const artist = s.artist.trim();
+    if (!s.on || (!title && !artist)) return drew;
+    const t = this.songTime;
+    const [from, to] = this.span;
+    let alpha = titleAlpha(s, t, from, to);
+    // While paused, show it in full anywhere it would appear, so it can be set up.
+    if (!this.playing && (alpha > 0 || t === from)) alpha = 1;
+    if (alpha <= 0) return drew;
+    const fam = this.fontFor(s.font);
+    const rows = [
+      { text: title, fs: (s.size / 100) * M, weight: 700 },
+      { text: artist, fs: (s.size / 100) * M * (title ? 0.5 : 1), weight: title ? 500 : 700 },
+    ].filter((q) => q.text);
+    g.save();
+    g.globalAlpha = alpha;
+    g.textBaseline = "middle";
+    g.textAlign = "left";
+    const sized = rows.map((q) => {
+      g.font = `${q.weight} ${q.fs}px ${fam}`;
+      const w = g.measureText(q.text).width;
+      const k = Math.min(1, (W - pad * 2) / w); // long titles shrink to fit
+      return { ...q, fs: q.fs * k, w: w * k };
+    });
+    const bw = Math.max(...sized.map((q) => q.w));
+    const bh = sized.reduce((h, q) => h + q.fs * 1.2, 0);
+    const [x, y0] = place(s.pos, bw, bh);
+    const side = s.pos === "tl" || s.pos === "l" || s.pos === "bl" ? 0 : s.pos === "t" || s.pos === "c" || s.pos === "b" ? 0.5 : 1;
+    g.fillStyle = s.color;
+    g.shadowColor = "rgba(0,0,0,0.7)";
+    g.shadowBlur = M * 0.02;
+    g.shadowOffsetY = M * 0.003;
+    let y = y0;
+    for (const q of sized) {
+      g.font = `${q.weight} ${q.fs}px ${fam}`;
+      g.fillText(q.text, x + (bw - q.w) * side, y + q.fs * 0.6);
+      y += q.fs * 1.2;
+    }
+    g.restore();
+    return true;
+  }
+
   /** Draws the current lyric line. Returns false when there's nothing to show. */
   private drawLyrics(g: CanvasRenderingContext2D, W: number, H: number, M: number): boolean {
     const st = this.settings;
     if (!st.showLyrics) return false;
-    const now = this.audio.currentTime;
+    const now = this.songTime;
     const timed = this.lines.filter((l) => l.t != null && l.text).sort((a, b) => a.t! - b.t!);
     let k = -1;
     for (let i = 0; i < timed.length; i++) {
@@ -739,14 +955,14 @@ export class Visualizer {
     let cy = H / 2;
     if (st.lyricPos === "top") cy = M * 0.08 + bh / 2;
     if (st.lyricPos === "bottom") {
-      cy = H - (SpectrumLayer.coversBottom(st.spec) ? M * 0.08 + (st.spec.height / 100) * M + M * 0.04 : M * 0.08) - bh / 2;
+      cy = H - this.bottomGap(M) - bh / 2;
     }
     cy += (ls.offsetY / 100) * H;
     const cx = W / 2 + (ls.offsetX / 100) * W;
     const rowX = (r: { w: number }) => (ls.align === "left" ? -blockW / 2 : ls.align === "right" ? blockW / 2 - r.w : -r.w / 2);
 
     // Entrance. While paused the line shows in full, unless an entrance preview is playing.
-    const animAge = this.audio.paused ? (this.previewAt ? (performance.now() - this.previewAt) / 1000 : Infinity) : age;
+    const animAge = !this.offline && this.audio?.paused !== false ? (this.previewAt ? (performance.now() - this.previewAt) / 1000 : Infinity) : age;
     const p = ls.anim === "none" || ls.animTime <= 0 ? 1 : Math.min(1, (animAge * 1000) / ls.animTime);
     const ease = 1 - (1 - p) ** 3;
     const back = p >= 1 ? 1 : 1 + 2.7 * (p - 1) ** 3 + 1.7 * (p - 1) ** 2;
