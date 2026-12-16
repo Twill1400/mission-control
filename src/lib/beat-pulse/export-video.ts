@@ -77,7 +77,10 @@ export async function exportVideo(job: ExportJob): Promise<Blob> {
       if (chunk.timestamp < lastStamp) reordered = true;
       lastStamp = chunk.timestamp;
     },
-    error: (err) => (failed = err),
+    error: (err) => {
+      failed = err;
+      encoder.dispatchEvent(new Event("dequeue")); // so nothing waits on it for ever
+    },
   });
 
   const opened: Clip[] = [];
@@ -117,7 +120,8 @@ export async function exportVideo(job: ExportJob): Promise<Blob> {
         const frame = new VideoFrame(canvas, { timestamp: Math.round((k * 1e6) / fps), duration: Math.round(1e6 / fps) });
         encoder.encode(frame, { keyFrame: k % (fps * 2) === 0 });
         frame.close();
-        while (encoder.encodeQueueSize > 6) await new Promise((r) => setTimeout(r, 1));
+        // An event, not a timer: browsers slow timers right down in a hidden window.
+        while (encoder.encodeQueueSize > 6) await new Promise((r) => encoder.addEventListener("dequeue", r, { once: true }));
         job.onProgress(k + 1, frames);
       }
       if (i > 0 && i < steps) void ac.resume();

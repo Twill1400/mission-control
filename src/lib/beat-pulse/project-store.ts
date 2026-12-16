@@ -1,6 +1,6 @@
 // Server-only: saved projects, one folder each in ~/Movies/Beat Pulse Projects.
-// A folder holds project.json plus copies of the image or video, the song and
-// any uploaded caption font, so moving or deleting the originals can't break it.
+// A folder holds project.json plus copies of the clips, the song, the logo
+// and any uploaded fonts, so moving or deleting the originals can't break it.
 import { createWriteStream } from "node:fs";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
@@ -96,8 +96,11 @@ export async function saveProject(input: {
         written.push(file);
         await pipeline(Readable.fromWeb(f.stream() as unknown as NodeReadableStream), createWriteStream(path.join(dir, file)));
         media[k] = { name: f.name.slice(0, 200), type: f.type, size: f.size, file };
-      } else if (old?.media[k]) {
-        media[k] = old.media[k];
+      } else {
+        // The one picture of an older project is "visual" there and its first clip here.
+        const was = old?.media[k] ?? (k === "clip-first" ? old?.media.visual : undefined);
+        if (!was) throw new Error(`Nothing saved for ${k}`);
+        media[k] = was;
       }
     }
     const stored: Stored = { version: 1, name: input.name, savedAt: Date.now(), doc: input.doc, media };
@@ -105,9 +108,10 @@ export async function saveProject(input: {
     await writeFile(tmp, JSON.stringify(stored, null, 2));
     await rename(tmp, path.join(dir, "project.json"));
     // Only now is the previous media safe to remove.
-    for (const [k, m] of Object.entries(old?.media ?? {})) {
+    const used = new Set(Object.values(media).map((m) => m?.file));
+    for (const m of Object.values(old?.media ?? {})) {
       const was = m?.file;
-      if (was && was !== media[k]?.file) await rm(path.join(dir, path.basename(was)), { force: true });
+      if (was && !used.has(was)) await rm(path.join(dir, path.basename(was)), { force: true });
     }
     return toProject(id, stored);
   } catch (err) {

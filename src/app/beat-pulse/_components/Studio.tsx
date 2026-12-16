@@ -668,7 +668,6 @@ export default function Studio() {
       const held: Record<MediaKind, File> = Object.fromEntries(list.map((c) => [`clip-${c.info.id}`, c.file]));
       if (sFile) held.song = sFile;
       if (lFile) held.logo = lFile;
-      // An older project's picture has a new name now, so the next save sends it again.
       setProject({ id: p.id, name: p.name, key: docKey(next), files: held, fontId, titleFontId });
       // The smooth versions aren't stored; make them again.
       ok.filter((c) => c.loop === "smooth" || c.loop === "bounce").forEach((c) => void makeLoop(c, c.loop));
@@ -769,7 +768,7 @@ export default function Studio() {
 
   function addFile(blob: Blob, name: string, detail = "") {
     const size = `${(blob.size / 1048576).toFixed(1)} MB`;
-    setFiles((list) => [{ url: URL.createObjectURL(blob), name, detail: detail ? `${size}. ${detail}` : size }, ...list]);
+    setFiles((list) => [...list, { url: URL.createObjectURL(blob), name, detail: detail ? `${size}. ${detail}` : size }]);
   }
   function clearFiles() {
     files.forEach((f) => URL.revokeObjectURL(f.url));

@@ -163,7 +163,7 @@ export default function ExportPanel(p: Props) {
         )}
         {!busy && p.fast && (
           <>
-            <Hint>Makes the video without playing the song. You can switch to other windows while it works.</Hint>
+            <Hint>Makes the video without playing the song. Keep this page open until it finishes.</Hint>
             <button type="button" onClick={p.onRecord} disabled={!p.canRecord} className="bp-btn bp-btn-ghost" data-tip="The slower way: plays the song and records the screen">
               Record in real time instead
             </button>
