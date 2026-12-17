@@ -155,7 +155,7 @@ export default function Transport({ audioRef, hasSong, recording, onLevel, extra
         onChange={(e) => seek(+e.target.value)}
         style={{ "--p": `${pct}%` } as React.CSSProperties}
       />
-      {extra && <span className="ml-1 flex min-w-0 max-sm:hidden">{extra}</span>}
+      {extra && <span className="ml-1 flex min-w-0 items-center gap-1 max-sm:hidden">{extra}</span>}
       <button
         type="button"
         className="bp-btn bp-btn-ghost bp-icon-btn ml-1"

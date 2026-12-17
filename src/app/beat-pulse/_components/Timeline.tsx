@@ -145,7 +145,8 @@ export default function Timeline({ audioRef, analysis, sections, onSections, mar
   );
 
   return (
-    <div className="shrink-0 border-t border-[var(--bp-border)] px-4 pb-2 pt-1.5">
+    <div className="relative shrink-0 border-t border-[var(--bp-border)] pb-2 pl-[84px] pr-4 pt-1.5">
+      <span className="pointer-events-none absolute left-4 top-[18px] text-[9.5px] font-semibold uppercase tracking-[0.05em] text-[var(--bp-text-3)]">Song</span>
       <div ref={box} className="relative h-[34px] cursor-pointer touch-none" onPointerDown={scrub} aria-label="Song timeline" role="group">
         <canvas ref={canvas} aria-hidden="true" className="block h-full w-full" />
         {!analysis && <span className="absolute inset-0 flex items-center text-[11px] text-[var(--bp-text-3)]">Reading the song…</span>}

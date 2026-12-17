@@ -49,6 +49,7 @@ import * as projects from "./projects-client";
 import { LIBRARY_EVENT, syncLibrary } from "@/lib/beat-pulse/library-sync";
 import type { MediaKind } from "@/lib/beat-pulse/project-types";
 import Transport, { clock } from "./Transport";
+import LayerTracks, { type Track } from "./LayerTracks";
 import { ColorField, Hint, Icon, Param, Row, Section, Segmented, Switch, type IconName } from "./ui";
 import { parseLrc, stringifyLrc } from "@/lib/beat-pulse/lyrics";
 import {
@@ -1499,6 +1500,41 @@ export default function Studio() {
   ];
   const layer = LAYERS.find((l) => l.id === ui.layer) ?? LAYERS[0];
 
+  // ---- what's on screen when, for the rows under the waveform ----
+  const songLen = analysis?.duration ?? 0;
+  const tracks: Track[] = (() => {
+    const out: Track[] = [];
+    const timed = plan.mode === "times" || clips.length === 1;
+    const turns = clips.flatMap((c) => c.starts.map((t) => ({ t, label: c.file.name }))).sort((a, b) => a.t - b.t);
+    out.push({
+      id: "clips",
+      name: "Clips",
+      on: clips.length > 0,
+      blocks: timed
+        ? turns.map((x, i) => ({ from: x.t, to: turns[i + 1]?.t ?? songLen, label: x.label }))
+        : [{ from: 0, to: songLen, label: plan.mode === "beats" ? `Take turns every ${plan.every} beats` : "Change with each part of the song" }],
+    });
+    if (settings.md) out.push({ id: "milkdrop", name: "MilkDrop", on: true, blocks: [] });
+    out.push({ id: "spectrum", name: "Spectrum", on: spectrumOn, blocks: [] });
+    out.push({ id: "particles", name: "Particles", on: partsOn, blocks: [] });
+    const lines = ls.filter((l): l is { t: number; text: string } => l.t != null && !!l.text);
+    out.push({
+      id: "lyrics",
+      name: "Lyrics",
+      on: settings.showLyrics && lines.length > 0,
+      blocks: lines.map((l, i) => ({ from: l.t, to: Math.min(lines[i + 1]?.t ?? songLen, l.t + 8), label: l.text })),
+    });
+    const s = Math.min(titles.seconds, songLen);
+    out.push({
+      id: "titles",
+      name: "Title",
+      on: titles.on && !!(titles.title || titles.artist),
+      blocks:
+        titles.show === "all" ? [] : titles.show === "ends" ? [{ from: 0, to: s, label: titles.title || titles.artist }, { from: songLen - s, to: songLen, label: titles.title || titles.artist }] : [{ from: 0, to: s, label: titles.title || titles.artist }],
+    });
+    return out;
+  })();
+
   // ---- splitter dragging ----
   function dragInspector(e: React.PointerEvent<HTMLDivElement>) {
     const el = e.currentTarget;
@@ -1909,7 +1945,24 @@ export default function Studio() {
               if (recRef.current) stopRecording();
             }}
           />
-          <Transport audioRef={audioRef} hasSong={!!song} recording={busy} onLevel={setLevel} extra={songPicker("bp-btn relative h-7 max-w-[220px]", <span className="min-w-0 truncate">{song?.name || "Choose song"}</span>)} />
+          <Transport audioRef={audioRef} hasSong={!!song} recording={busy} onLevel={setLevel} extra={
+              <>
+                <button
+                  type="button"
+                  className="bp-btn bp-btn-ghost h-7 px-2 text-[11.5px]"
+                  aria-pressed={ui.tracksOpen}
+                  disabled={!song}
+                  onClick={() => patchUi({ tracksOpen: !ui.tracksOpen })}
+                  data-tip={ui.tracksOpen ? "Hide the layer rows" : "Show when each layer is on screen"}
+                  data-tip-pos="top"
+                >
+                  <Icon name="layers" size={13} />
+                  Rows
+                </button>
+                {songPicker("bp-btn relative h-7 max-w-[220px]", <span className="min-w-0 truncate">{song?.name || "Choose song"}</span>)}
+              </>
+            }
+          />
           {song && (
             <Timeline
               audioRef={audioRef}
@@ -1921,6 +1974,9 @@ export default function Studio() {
               onRange={setRange}
               disabled={busy}
             />
+          )}
+          {song && ui.tracksOpen && (
+            <LayerTracks audioRef={audioRef} duration={songLen} tracks={tracks} selected={layer.id} onSelect={(id) => patchUi({ layer: id as LayerId, inspectorOpen: true })} disabled={busy} />
           )}
         </section>
       </div>
@@ -1949,13 +2005,13 @@ const LAYER_IDS: LayerId[] = ["look", "clips", "layout", "milkdrop", "spectrum",
 // Where each of the old tabs went, for layouts saved before the layer list.
 const FROM_TAB: Record<string, LayerId> = { looks: "look", scene: "clips", motion: "pulse", effects: "lookfx", spectrum: "spectrum", text: "lyrics", output: "export" };
 type Layer = { id: LayerId; group: string; name: string; icon: IconName; meta?: string; on?: boolean; onToggle?: (v: boolean) => void; body: React.ReactNode };
-type UiPrefs = { inspectorW: number; lyricsH: number; inspectorOpen: boolean; lyricsOpen: boolean; layersOpen: boolean; layer: LayerId; folded: string[] };
+type UiPrefs = { inspectorW: number; lyricsH: number; inspectorOpen: boolean; lyricsOpen: boolean; layersOpen: boolean; tracksOpen: boolean; layer: LayerId; folded: string[] };
 const UI_KEY = "beatPulse.ui.v1";
 const MIN_W = 320;
 const MAX_W = 560;
 const clampW = (w: number) => Math.round(Math.min(MAX_W, Math.max(MIN_W, w)));
 const clampH = (h: number) => Math.round(Math.min(480, Math.max(110, h)));
-const UI_DEFAULTS: UiPrefs = { inspectorW: 360, lyricsH: 180, inspectorOpen: true, lyricsOpen: true, layersOpen: true, layer: "look", folded: [] };
+const UI_DEFAULTS: UiPrefs = { inspectorW: 360, lyricsH: 180, inspectorOpen: true, lyricsOpen: true, layersOpen: true, tracksOpen: true, layer: "look", folded: [] };
 
 function loadUi(): UiPrefs {
   try {
@@ -1967,6 +2023,7 @@ function loadUi(): UiPrefs {
       inspectorOpen: typeof r.inspectorOpen === "boolean" ? r.inspectorOpen : true,
       lyricsOpen: typeof r.lyricsOpen === "boolean" ? r.lyricsOpen : true,
       layersOpen: typeof r.layersOpen === "boolean" ? r.layersOpen : true,
+      tracksOpen: typeof r.tracksOpen === "boolean" ? r.tracksOpen : true,
       layer,
       folded: Array.isArray(r.folded) ? r.folded.filter((g): g is string => typeof g === "string").slice(0, 10) : [],
     };
