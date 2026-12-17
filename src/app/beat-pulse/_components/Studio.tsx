@@ -48,7 +48,7 @@ import {
 import * as projects from "./projects-client";
 import { LIBRARY_EVENT, syncLibrary } from "@/lib/beat-pulse/library-sync";
 import type { MediaKind } from "@/lib/beat-pulse/project-types";
-import Transport from "./Transport";
+import Transport, { clock } from "./Transport";
 import { ColorField, Hint, Icon, Param, Row, Section, Segmented, Switch, type IconName } from "./ui";
 import { parseLrc, stringifyLrc } from "@/lib/beat-pulse/lyrics";
 import {
@@ -866,7 +866,7 @@ export default function Studio() {
       const msg = `${list.length > 1 ? `Your ${list.length} videos are` : "Your video is"} ready. It took ${Math.max(1, Math.round((performance.now() - started) / 1000))}s.`;
       setExp({ phase: "idle", msg });
       setStatus(msg);
-      patchUi({ tab: "output", inspectorOpen: true });
+      patchUi({ layer: "export", inspectorOpen: true });
     } catch (err) {
       const msg = ctl.signal.aborted ? "Export cancelled." : `The export stopped. ${err instanceof Error ? err.message : ""}`.trim();
       if (!ctl.signal.aborted) console.error("beat-pulse export", err);
@@ -1182,9 +1182,9 @@ export default function Studio() {
     </>
   );
 
-  const sceneTab = (
+  const clipsBody = (
     <>
-      <Section id="scene-media" title="Media">
+      <Section id="scene-media" title="Clips">
         <ClipsPanel
           clips={clips}
           onChange={changeClip}
@@ -1201,6 +1201,10 @@ export default function Studio() {
         {songPicker("bp-btn relative h-8 justify-start", <span className="min-w-0 truncate">{song?.name || "Add song…"}</span>)}
         <Hint>Adding a song finds its lyrics automatically.</Hint>
       </Section>
+    </>
+  );
+
+  const titlesBody = (
       <TitlesPanel
         titles={titles}
         patch={(p) => setTitles((s) => ({ ...s, ...p }))}
@@ -1209,6 +1213,10 @@ export default function Studio() {
         onLogo={(f) => void changeLogo(f)}
         songName={songBase}
       />
+  );
+
+  const layoutBody = (
+    <>
       <Section id="scene-layout" title="Layout">
         <Row label="Picture">
           <Segmented
@@ -1264,6 +1272,11 @@ export default function Studio() {
           <Hint>Blur, darkness and drift show when the picture doesn&apos;t fill the frame.</Hint>
         )}
       </Section>
+    </>
+  );
+
+  const milkdropBody = (
+    <>
       <Section
         id="scene-md"
         title="MilkDrop"
@@ -1331,7 +1344,7 @@ export default function Studio() {
     </>
   );
 
-  const motionTab = (
+  const pulseBody = (
     <>
       <Section id="motion-pulse" title="Pulse">
         {settingParam("master", "Master", 0, 150, 1, "%", "Scales every effect at once")}
@@ -1372,6 +1385,11 @@ export default function Studio() {
         {settingParam("release", "Release", 60, 1000, 10, " ms", "How long a hit takes to fade")}
         {settingParam("bounce", "Bounce", 0, 100, 1, "", "How much effects overshoot and wobble")}
       </Section>
+    </>
+  );
+
+  const motionFxBody = (
+    <>
       <Section id="motion-fx" title="Motion effects">
         <div className="grid grid-cols-[minmax(0,1fr)_64px] gap-1.5 text-[10.5px] text-[var(--bp-text-3)]">
           <span>Amount</span>
@@ -1382,8 +1400,7 @@ export default function Studio() {
     </>
   );
 
-  const effectsTab = (
-    <>
+  const particlesBody = (
       <ParticlesPanel
         parts={settings.parts}
         patch={patchParts}
@@ -1392,6 +1409,10 @@ export default function Studio() {
         imageName={partImage?.file.name ?? ""}
         onImage={(f) => void changePartImage(f)}
       />
+  );
+
+  const lookFxBody = (
+    <>
       <Section id="fx-look" title="Look effects">
         <div className="grid grid-cols-[minmax(0,1fr)_64px] gap-1.5 text-[10.5px] text-[var(--bp-text-3)]">
           <span>Amount</span>
@@ -1409,7 +1430,7 @@ export default function Studio() {
     </>
   );
 
-  const outputTab = (
+  const exportBody = (
     <ExportPanel
       aspect={aspect}
       onAspect={setAspect}
@@ -1441,35 +1462,42 @@ export default function Studio() {
     />
   );
 
-  const TABS: [TabId, string, IconName, React.ReactNode][] = [
-    ["looks", "Looks", "presets", looksTab],
-    ["scene", "Scene", "layers", sceneTab],
-    ["motion", "Motion", "motion", motionTab],
-    ["effects", "Effects", "sparkle", effectsTab],
-    ["spectrum", "Spectrum", "bars", <SpectrumPanel key="spec" spec={settings.spec} patch={patchSpec} frame={[cw, ch]} accent={settings.accent} />],
-    [
-      "text",
-      "Text",
-      "wand",
-      <TextPanel
-        key="text"
-        style={settings.lyricStyle}
-        patch={patchLyric}
-        showLyrics={settings.showLyrics}
-        onShowLyrics={(v) => set("showLyrics", v)}
-        pos={settings.lyricPos}
-        onPos={(v) => set("lyricPos", v)}
-        size={settings.lyricSize}
-        onSize={(v) => set("lyricSize", v)}
-        sizeDefault={DEFAULTS.lyricSize}
-        userFonts={userFonts}
-        onUserFontAdded={(f) => setUserFonts((list) => [...list.filter((x) => x.id !== f.id), f])}
-        onUserFontRemove={forgetUserFont}
-        onPreview={() => visRef.current?.previewLyric()}
-      />,
-    ],
-    ["output", "Output", "film", outputTab],
+  const lyricsBody = (
+    <TextPanel
+      key="text"
+      style={settings.lyricStyle}
+      patch={patchLyric}
+      showLyrics={settings.showLyrics}
+      onShowLyrics={(v) => set("showLyrics", v)}
+      pos={settings.lyricPos}
+      onPos={(v) => set("lyricPos", v)}
+      size={settings.lyricSize}
+      onSize={(v) => set("lyricSize", v)}
+      sizeDefault={DEFAULTS.lyricSize}
+      userFonts={userFonts}
+      onUserFontAdded={(f) => setUserFonts((list) => [...list.filter((x) => x.id !== f.id), f])}
+      onUserFontRemove={forgetUserFont}
+      onPreview={() => visRef.current?.previewLyric()}
+    />
+  );
+
+  const spectrumOn = settings.spec.on;
+  const partsOn = settings.effects.particles.amount > 0;
+  const LAYERS: Layer[] = [
+    { id: "look", group: "", name: "Look", icon: "presets", meta: presetName + (edited ? " · edited" : ""), body: looksTab },
+    { id: "clips", group: "Background", name: "Clips", icon: "film", meta: clips.length ? `${clips.length}` : "none", body: clipsBody },
+    { id: "layout", group: "Background", name: "Layout and backdrop", icon: "image", meta: settings.layout === "card" ? "card" : "full", body: layoutBody },
+    { id: "milkdrop", group: "Background", name: "MilkDrop", icon: "sparkle", on: settings.md, onToggle: (v) => set("md", v), body: milkdropBody },
+    { id: "spectrum", group: "Visualizers", name: "Spectrum", icon: "bars", on: spectrumOn, onToggle: (v) => patchSpec({ on: v }), body: <SpectrumPanel key="spec" spec={settings.spec} patch={patchSpec} frame={[cw, ch]} accent={settings.accent} /> },
+    { id: "particles", group: "Visualizers", name: "Particles", icon: "sparkle", meta: partsOn ? settings.parts.style : "off", body: particlesBody },
+    { id: "lyrics", group: "Text", name: "Lyrics", icon: "wand", on: settings.showLyrics, onToggle: (v) => set("showLyrics", v), body: lyricsBody },
+    { id: "titles", group: "Text", name: "Title and logo", icon: "wand", on: titles.on, onToggle: (v) => setTitles((t) => ({ ...t, on: v })), body: titlesBody },
+    { id: "pulse", group: "Motion", name: "Pulse and feel", icon: "motion", meta: `${settings.master}%`, body: pulseBody },
+    { id: "motionfx", group: "Motion", name: "Motion effects", icon: "motion", body: motionFxBody },
+    { id: "lookfx", group: "Motion", name: "Look effects", icon: "sparkle", body: lookFxBody },
+    { id: "export", group: "", name: "Export", icon: "film", body: exportBody },
   ];
+  const layer = LAYERS.find((l) => l.id === ui.layer) ?? LAYERS[0];
 
   // ---- splitter dragging ----
   function dragInspector(e: React.PointerEvent<HTMLDivElement>) {
@@ -1550,6 +1578,16 @@ export default function Studio() {
           <button
             type="button"
             className="bp-btn bp-btn-ghost bp-icon-btn max-lg:hidden"
+            aria-pressed={ui.layersOpen}
+            aria-label="Layers panel"
+            data-tip={ui.layersOpen ? "Hide layers" : "Show layers"}
+            onClick={() => patchUi({ layersOpen: !ui.layersOpen })}
+          >
+            <Icon name="panelLeft" size={15} />
+          </button>
+          <button
+            type="button"
+            className="bp-btn bp-btn-ghost bp-icon-btn max-lg:hidden"
             aria-pressed={ui.lyricsOpen}
             aria-label="Lyrics panel"
             data-tip={ui.lyricsOpen ? "Hide lyrics panel" : "Show lyrics panel"}
@@ -1561,8 +1599,8 @@ export default function Studio() {
             type="button"
             className="bp-btn bp-btn-ghost bp-icon-btn max-lg:hidden"
             aria-pressed={ui.inspectorOpen}
-            aria-label="Inspector panel"
-            data-tip={ui.inspectorOpen ? "Hide inspector" : "Show inspector"}
+            aria-label="Settings panel"
+            data-tip={ui.inspectorOpen ? "Hide settings" : "Show settings"}
             data-tip-align="end"
             onClick={() => patchUi({ inspectorOpen: !ui.inspectorOpen })}
           >
@@ -1572,9 +1610,71 @@ export default function Studio() {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 lg:grid lg:grid-cols-[minmax(0,1fr)_auto] lg:grid-rows-[minmax(0,1fr)_auto]">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 lg:grid lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:grid-rows-[minmax(0,1fr)_auto]">
+        {/* ---- layers ---- */}
+        <nav className={`bp-box flex min-h-0 flex-col max-lg:order-3 lg:col-start-1 lg:row-start-1 lg:w-[236px] ${ui.layersOpen ? "" : "lg:hidden"}`} aria-label="Layers">
+          <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--bp-border)] pl-3 pr-1.5">
+            <span className="flex-1 font-semibold">Layers</span>
+            {visualPicker("bp-btn bp-btn-ghost relative h-7 px-2 text-[11.5px]", <><Icon name="plus" size={12} />Add clip</>)}
+          </div>
+          <ul className="bp-scroll m-0 flex list-none gap-px overflow-auto p-1.5 max-lg:flex-row lg:flex-col" role="list">
+            {LAYERS.map((l, i) => {
+              const first = l.group && LAYERS[i - 1]?.group !== l.group;
+              const folded = !!l.group && ui.folded.includes(l.group);
+              const on = l.id === layer.id;
+              return (
+                <li key={l.id} className="contents">
+                  {first && (
+                    <button
+                      type="button"
+                      aria-expanded={!folded}
+                      onClick={() => patchUi({ folded: folded ? ui.folded.filter((g) => g !== l.group) : [...ui.folded, l.group] })}
+                      className="mt-1.5 flex h-6 shrink-0 cursor-pointer items-center gap-1 border-0 bg-transparent px-1.5 text-left text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--bp-text-3)] hover:text-[var(--bp-text)] max-lg:hidden"
+                    >
+                      <Icon name="chevronDown" size={11} className={folded ? "-rotate-90" : ""} />
+                      {l.group}
+                    </button>
+                  )}
+                  {(
+                    <div
+                      className={`flex h-8 shrink-0 items-center gap-2 rounded-[var(--bp-r)] pr-1.5 ${l.group ? "lg:pl-5" : ""} pl-2 ${
+                        on ? "bg-[var(--bp-accent-soft)] text-[var(--bp-strong)]" : "text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
+                      } ${folded ? "lg:hidden" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => patchUi({ layer: l.id, inspectorOpen: true })}
+                        className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-left text-inherit"
+                      >
+                        <Icon name={l.icon} size={13} className={on ? "text-[var(--bp-accent)]" : "text-[var(--bp-text-3)]"} />
+                        <span className="truncate whitespace-nowrap font-medium">{l.name}</span>
+                        {l.meta && <span className="ml-auto truncate pl-1 text-[10.5px] text-[var(--bp-text-3)] max-lg:hidden">{l.meta}</span>}
+                      </button>
+                      {l.onToggle && <span className="max-lg:hidden"><Switch checked={!!l.on} onChange={l.onToggle} label={`${l.name} on video`} /></span>}
+                    </div>
+                  )}
+                  {l.id === "clips" && !folded &&
+                    clips.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => patchUi({ layer: "clips", inspectorOpen: true })}
+                        className="flex h-7 shrink-0 cursor-pointer items-center gap-2 rounded-[var(--bp-r)] border-0 bg-transparent pl-10 pr-1.5 text-left text-[11.5px] text-[var(--bp-text-2)] hover:bg-[var(--bp-hover)] max-lg:hidden"
+                      >
+                        <Icon name={c.video ? "film" : "image"} size={11} className="shrink-0 text-[var(--bp-text-3)]" />
+                        <span className="min-w-0 flex-1 truncate">{c.file.name}</span>
+                        <span className="bp-num shrink-0 text-[10.5px] text-[var(--bp-text-3)]">{c.starts.map((t) => clock(t).replace(/\.\d$/, "")).join(" · ")}</span>
+                      </button>
+                    ))}
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+
         {/* ---- preview and lyrics ---- */}
-        <div className="flex min-h-0 min-w-0 flex-col lg:col-start-1 lg:row-start-1">
+        <div className="flex min-h-0 min-w-0 flex-col lg:col-start-2 lg:row-start-1">
           <section className="bp-box flex min-h-0 flex-1 flex-col gap-2 p-2" aria-label="Preview">
             <div className="bp-viewport relative flex min-h-[300px] flex-1 items-center justify-center overflow-hidden rounded-[var(--bp-r-lg)] p-5 max-lg:h-[52vh] max-lg:flex-none">
             <canvas
@@ -1758,7 +1858,7 @@ export default function Studio() {
 
         {/* ---- settings ---- */}
         <aside
-          className={`bp-box relative flex min-h-0 flex-col max-lg:order-3 lg:col-start-2 lg:row-start-1 lg:w-[var(--bp-insp)] ${ui.inspectorOpen ? "" : "lg:hidden"}`}
+          className={`bp-box relative flex min-h-0 flex-col max-lg:order-4 lg:col-start-3 lg:row-start-1 lg:w-[var(--bp-insp)] ${ui.inspectorOpen ? "" : "lg:hidden"}`}
           style={{ "--bp-insp": `${ui.inspectorW}px` } as React.CSSProperties}
           aria-label="Inspector"
         >
@@ -1777,39 +1877,28 @@ export default function Studio() {
               if (e.key === "ArrowRight") patchUi({ inspectorW: clampW(ui.inspectorW - 16) });
             }}
           />
-          <div className="flex h-9 shrink-0 items-stretch border-b border-[var(--bp-border)]" role="tablist" aria-label="Inspector sections">
-            {TABS.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                id={`tab-${id}`}
-                aria-selected={ui.tab === id}
-                aria-controls="inspector-body"
-                onClick={() => patchUi({ tab: id })}
-                className={`relative flex min-w-0 flex-auto cursor-pointer items-center justify-center border-0 bg-transparent px-[3px] text-[11px] font-medium transition-colors ${
-                  ui.tab === id ? "text-[var(--bp-strong)]" : "text-[var(--bp-text-3)] hover:text-[var(--bp-text)]"
-                }`}
-              >
-                <span className="truncate">{label}</span>
-                <span
-                  aria-hidden="true"
-                  className={`absolute inset-x-2 bottom-0 h-[2px] rounded-t-sm bg-[var(--bp-accent)] transition-opacity ${ui.tab === id ? "opacity-100" : "opacity-0"}`}
-                />
-              </button>
-            ))}
+          <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-[var(--bp-border)] px-3">
+            <span className="text-[var(--bp-text-3)]">{layer.group || "Project"}</span>
+            <span className="text-[var(--bp-text-3)]">/</span>
+            <h2 className="m-0 min-w-0 flex-1 truncate text-[12px] font-semibold">{layer.name}</h2>
+            {layer.onToggle && (
+              <span className="flex items-center gap-1.5 text-[11px] text-[var(--bp-text-2)]">
+                On video
+                <Switch checked={!!layer.on} onChange={layer.onToggle} label={`${layer.name} on video`} />
+              </span>
+            )}
           </div>
-          <div id="inspector-body" role="tabpanel" aria-labelledby={`tab-${ui.tab}`} className="bp-scroll relative min-h-0 flex-1 overflow-y-auto lg:overscroll-contain">
-            {TABS.map(([id, , , body]) => (
-              <div key={id} hidden={ui.tab !== id}>
-                {body}
+          <div id="inspector-body" className="bp-scroll relative min-h-0 flex-1 overflow-y-auto lg:overscroll-contain">
+            {LAYERS.map((l) => (
+              <div key={l.id} hidden={l.id !== layer.id}>
+                {l.body}
               </div>
             ))}
           </div>
         </aside>
 
         {/* ---- song: play controls and timeline ---- */}
-        <section className="bp-box flex shrink-0 flex-col max-lg:order-2 lg:col-span-2 lg:row-start-2" aria-label="Song">
+        <section className="bp-box flex shrink-0 flex-col max-lg:order-2 lg:col-span-3 lg:row-start-2" aria-label="Song">
           <audio
             ref={audioRef}
             src={song?.url}
@@ -1855,25 +1944,31 @@ export default function Studio() {
 
 // ---- workspace preferences ----
 
-type TabId = "looks" | "scene" | "motion" | "effects" | "spectrum" | "text" | "output";
-type UiPrefs = { inspectorW: number; lyricsH: number; inspectorOpen: boolean; lyricsOpen: boolean; tab: TabId };
+type LayerId = "look" | "clips" | "layout" | "milkdrop" | "spectrum" | "particles" | "lyrics" | "titles" | "pulse" | "motionfx" | "lookfx" | "export";
+const LAYER_IDS: LayerId[] = ["look", "clips", "layout", "milkdrop", "spectrum", "particles", "lyrics", "titles", "pulse", "motionfx", "lookfx", "export"];
+// Where each of the old tabs went, for layouts saved before the layer list.
+const FROM_TAB: Record<string, LayerId> = { looks: "look", scene: "clips", motion: "pulse", effects: "lookfx", spectrum: "spectrum", text: "lyrics", output: "export" };
+type Layer = { id: LayerId; group: string; name: string; icon: IconName; meta?: string; on?: boolean; onToggle?: (v: boolean) => void; body: React.ReactNode };
+type UiPrefs = { inspectorW: number; lyricsH: number; inspectorOpen: boolean; lyricsOpen: boolean; layersOpen: boolean; layer: LayerId; folded: string[] };
 const UI_KEY = "beatPulse.ui.v1";
 const MIN_W = 320;
 const MAX_W = 560;
 const clampW = (w: number) => Math.round(Math.min(MAX_W, Math.max(MIN_W, w)));
 const clampH = (h: number) => Math.round(Math.min(480, Math.max(110, h)));
-const UI_DEFAULTS: UiPrefs = { inspectorW: 360, lyricsH: 180, inspectorOpen: true, lyricsOpen: true, tab: "looks" };
+const UI_DEFAULTS: UiPrefs = { inspectorW: 360, lyricsH: 180, inspectorOpen: true, lyricsOpen: true, layersOpen: true, layer: "look", folded: [] };
 
 function loadUi(): UiPrefs {
   try {
-    const r = JSON.parse(localStorage.getItem(UI_KEY) || "{}") as Partial<UiPrefs>;
-    const tabs: TabId[] = ["looks", "scene", "motion", "effects", "spectrum", "text", "output"];
+    const r = JSON.parse(localStorage.getItem(UI_KEY) || "{}") as Partial<UiPrefs> & { tab?: string };
+    const layer = LAYER_IDS.includes(r.layer as LayerId) ? (r.layer as LayerId) : (FROM_TAB[r.tab ?? ""] ?? "look");
     return {
       inspectorW: clampW(Number(r.inspectorW) || UI_DEFAULTS.inspectorW),
       lyricsH: clampH(Number(r.lyricsH) || UI_DEFAULTS.lyricsH),
       inspectorOpen: typeof r.inspectorOpen === "boolean" ? r.inspectorOpen : true,
       lyricsOpen: typeof r.lyricsOpen === "boolean" ? r.lyricsOpen : true,
-      tab: tabs.includes(r.tab as TabId) ? (r.tab as TabId) : "looks",
+      layersOpen: typeof r.layersOpen === "boolean" ? r.layersOpen : true,
+      layer,
+      folded: Array.isArray(r.folded) ? r.folded.filter((g): g is string => typeof g === "string").slice(0, 10) : [],
     };
   } catch {
     return UI_DEFAULTS;

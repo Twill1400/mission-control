@@ -27,6 +27,7 @@ const PATHS = {
   prev: "M15 6l-6 6 6 6",
   next: "M9 6l6 6-6 6",
   panelRight: "M3 4h18v16H3zM15 4v16",
+  panelLeft: "M3 4h18v16H3zM9 4v16",
   panelBottom: "M3 4h18v16H3zM3 15h18",
   back: "M15 6l-6 6 6 6",
   check: "M5 12l5 5L20 7",
