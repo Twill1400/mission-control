@@ -3,6 +3,7 @@
 import { applyCase, rgba, type LyricStyle } from "./lyric-style";
 import type { LyricLine } from "./lyrics";
 import { MilkdropLayer } from "./milkdrop";
+import { ParticleLayer, pictureColors, type Box, type ParticleSettings } from "./particles";
 import { PostFX } from "./postfx";
 import { DEFAULT_PLAN, DEFAULT_TITLES, clipTime, pickClip, titleAlpha, type Pick, type Anchor, type ClipInfo, type ClipPlan, type Titles } from "./scene";
 import { sectionPower, type SongSection } from "./song-analysis";
@@ -52,6 +53,7 @@ export type Settings = {
   mdCycle: number; // seconds between automatic preset changes, 0 = never
   mdBlend: number; // seconds to cross-fade between presets
   spec: SpectrumSettings;
+  parts: ParticleSettings;
   bg: string;
   accent: string;
   showLyrics: boolean;
@@ -172,6 +174,8 @@ export class Visualizer {
   sections: SongSection[] = [];
   titles: Titles = DEFAULT_TITLES;
   logo: HTMLImageElement | null = null;
+  /** Your own picture, for particles shaped like it. */
+  partImage: HTMLImageElement | null = null;
   /** The part of the song being shown, for titles that appear at the start and end. */
   span: [number, number] = [0, Infinity];
   /** 0–1, fades the whole frame to black. */
@@ -217,7 +221,11 @@ export class Visualizer {
   private tiltDir = 1;
   private beatTimes: number[] = [];
   private lastBpm = 0;
-  private parts: Particle[] = [];
+  private parts: Particle[] = []; // the classic style's
+  private particles = new ParticleLayer();
+  private box: Box | null = null; // where the picture was last drawn
+  private picked: { img: Visual | null; at: number; colors: [number, number, number][] } = { img: null, at: 0, colors: [] };
+  private tiny = document.createElement("canvas");
   private scores: Partial<Record<Source, number>> = {}; // strongest jump since the last frame was painted
   private power = 1; // what the song's current section does to every effect
   private raf = 0;
@@ -466,7 +474,13 @@ export class Visualizer {
     for (const s of SOURCES) this.scores[s] = Math.max(this.scores[s] ?? 0, this.inst[s]?.score ?? 0);
     if (hits.kick) this.trackBpm(now);
     if (hits[st.effects.tilt.source]) this.tiltDir = -this.tiltDir;
-    if (hits[st.effects.particles.source]) this.burst(W, H);
+    if (st.effects.particles.amount > 0) {
+      if (hits[st.effects.particles.source]) {
+        if (st.parts.style === "classic") this.burst(W, H);
+        else this.particles.beat();
+      }
+      if (hits.hats) this.particles.tick();
+    }
 
     // Springs: snap sets how fast, bounce sets how much they overshoot.
     const omega = 8 + (st.snap / 100) * 40;
@@ -611,6 +625,7 @@ export class Visualizer {
     // The clip on screen, over the one it's fading from.
     const pick = pickClip(this.clips, this.plan, this.songTime, this.beats, this.sections);
     if (!this.offline) this.syncVideos(pick);
+    this.box = null;
     const layers: { img: Visual; alpha: number }[] = [];
     if (pick) {
       const add = (i: number, alpha: number) => {
@@ -660,6 +675,7 @@ export class Visualizer {
         const cover = Math.max(cw / iw, ch / ih);
         const rad = st.layout === "card" ? (Math.min(cw, ch) * st.cardRadius) / 100 : 0;
         const s = whole ? Math.min(sc, room(cw, ch)) : sc;
+        this.box = { x: W / 2 + dx, y: H / 2 + dy, w: (cw * s) / 2, h: (ch * s) / 2, rot };
         g.save();
         g.globalAlpha = alpha;
         g.translate(W / 2 + dx, H / 2 + dy);
@@ -731,7 +747,27 @@ export class Visualizer {
       zoom: sc,
     });
     this.scores = {};
-    if (st.effects.particles.amount > 0) this.drawParticles(g, W, H, M, dt);
+    if (st.effects.particles.amount <= 0) {
+      this.parts = [];
+      this.particles.clear();
+    } else if (st.parts.style === "classic") {
+      this.particles.clear();
+      this.drawParticles(g, W, H, M, dt);
+    } else {
+      this.parts = [];
+      this.particles.draw(g, st.parts, {
+        W,
+        H,
+        dt,
+        amount: this.amount("particles"),
+        level: this.inst.volume?.level ?? 0,
+        hit: this.springs.particles.x,
+        accent: st.accent,
+        picture: st.parts.color === "picture" ? this.colorsOf(layers.at(-1)?.img ?? null, ts) : [],
+        image: this.partImage,
+        box: this.box,
+      });
+    }
     const flash = this.fx("flash");
     if (flash > 0.01) {
       g.globalCompositeOperation = "screen";
@@ -769,6 +805,14 @@ export class Visualizer {
       grain: st.grain / 100,
       time: ts,
     }, overlayOn ? o : null);
+  }
+
+  /** The main colours of the picture on screen. A video is looked at again every second. */
+  private colorsOf(img: Visual | null, ts: number) {
+    const p = this.picked;
+    const stale = img instanceof HTMLVideoElement && Math.abs(ts - p.at) > 1;
+    if (p.img !== img || stale) this.picked = { img, at: ts, colors: img ? pictureColors(img, this.tiny) : [] };
+    return this.picked.colors;
   }
 
   private burst(W: number, H: number) {

@@ -2,6 +2,7 @@
 // and laid over the frame with glow, blur, shadow and bloom. Settings are read
 // every frame, so any change shows at once without touching the audio.
 import type { Source } from "./engine";
+import { Stamps } from "./particles";
 
 export const SPEC_MODES = [
   "bars",
@@ -36,6 +37,7 @@ export type SpectrumSettings = {
   segments: number; // segmented equalizer: blocks per bar
   thickness: number; // ‰ of the short side: line width, ring width, particle size
   fill: boolean; // curve and radial waveform: fill the area under the line
+  sparkGlow: boolean; // particles: soft lights with trails instead of flat dots
   // placement
   size: number; // % scale
   x: number; // % of frame width
@@ -184,6 +186,7 @@ export const DEFAULT_SPEC: SpectrumSettings = {
   on: true,
   mode: "bars",
   ...shapeFor("bars"),
+  sparkGlow: false,
   colorMode: "db",
   color1: "#FF6A3D",
   color2: "#FFD23F",
@@ -250,6 +253,7 @@ export function normalizeSpec(raw: unknown, legacy: { spectrum?: unknown; dbColo
     on: typeof r.on === "boolean" ? r.on : true,
     mode,
     fill: typeof r.fill === "boolean" ? r.fill : base.fill,
+    sparkGlow: r.sparkGlow === true,
     orientation: pick(r.orientation, ["horizontal", "vertical"] as const, base.orientation),
     direction: pick(r.direction, ["out", "in", "both"] as const, base.direction),
     colorMode: pick(r.colorMode, ["solid", "gradient", "db", "rainbow"] as const, base.colorMode),
@@ -286,7 +290,7 @@ const RANGE_HZ: Record<SpecRange, [number, number]> = {
   treble: [4000, 16000],
 };
 
-type Spark = { x: number; y: number; vx: number; vy: number; life: number; fade: number; size: number; c: string };
+type Spark = { x: number; y: number; vx: number; vy: number; life: number; fade: number; size: number; c: string; rgb: RGB };
 
 export type SpectrumInput = {
   W: number;
@@ -320,6 +324,7 @@ export class SpectrumLayer {
   private rotTarget = 0;
   private spinAngle = 0;
   private sparks: Spark[] = [];
+  private stamps = new Stamps();
   private burstNext = false;
   private filterOk = "filter" in CanvasRenderingContext2D.prototype;
   // per-frame colour state
@@ -539,6 +544,16 @@ export class SpectrumLayer {
       case "rainbow":
         return `hsla(${(t * 300 + this.shift * 180) % 360},90%,60%,${a})`;
     }
+  }
+
+  /** The same colour as numbers, for the glowing particles. */
+  private rgbAt(st: SpectrumSettings, t: number, v: number): RGB {
+    if (st.colorMode === "solid") return this.c1;
+    if (st.colorMode === "gradient") return mixRgb(this.c1, this.c2, st.gradient === "across" ? Math.min(1, v) : t);
+    if (st.colorMode === "db") return mixRgb(levelRgb(v), this.c2, this.shift * 0.6);
+    const h = ((t * 300 + this.shift * 180) % 360) / 30;
+    const f = (n: number) => 255 * (0.6 - 0.36 * Math.max(-1, Math.min(((n + h) % 12) - 3, 9 - ((n + h) % 12), 1)));
+    return [f(0), f(8), f(4)];
   }
 
   /** Whether shapes should be filled with one gradient running across them (base to tip). */
@@ -880,6 +895,7 @@ export class SpectrumLayer {
           fade: 0.8 + Math.random() * 0.6,
           size: size * (0.6 + v),
           c: this.colorAt(st, u, v),
+          rgb: this.rgbAt(st, u, v),
         });
       }
     }
@@ -890,6 +906,17 @@ export class SpectrumLayer {
       p.life -= p.fade * f.dt;
       if (p.life <= 0) return false;
       c.globalAlpha = Math.min(1, p.life * 1.4);
+      if (st.sparkGlow) {
+        const r = p.size * (0.5 + p.life * 0.5);
+        const v = Math.hypot(p.vx, p.vy) || 1;
+        const len = Math.min(v * 0.16, maxH * 0.6) * p.life;
+        c.save();
+        c.transform(p.vx / v, p.vy / v, -p.vy / v, p.vx / v, p.x, p.y);
+        c.drawImage(this.stamps.tail(p.rgb), -len, -r, len, r * 2);
+        this.stamps.draw(c, this.stamps.get({ shape: "glow", color: p.rgb, glow: 60 }), r * 1.5);
+        c.restore();
+        return true;
+      }
       c.fillStyle = p.c;
       c.beginPath();
       c.arc(p.x, p.y, p.size * (0.5 + p.life * 0.5), 0, Math.PI * 2);

@@ -18,6 +18,8 @@ import {
 } from "@/lib/beat-pulse/engine";
 import type { SpectrumSettings } from "@/lib/beat-pulse/spectrum";
 import { DEFAULT_LYRIC_STYLE, LYRIC_FONTS, isUserFont, nearestWeight, userFontFamily, type LyricStyle } from "@/lib/beat-pulse/lyric-style";
+import type { ParticleSettings } from "@/lib/beat-pulse/particles";
+import ParticlesPanel from "./ParticlesPanel";
 import SpectrumPanel from "./SpectrumPanel";
 import TextPanel from "./TextPanel";
 import { LOCAL_FONTS, loadUserFonts, readUserFont, removeUserFont, restoreUserFont, type UserFont } from "./user-fonts";
@@ -121,14 +123,14 @@ const EFFECT_TIP: Record<EffectId, string> = {
   tilt: "Tips left and right on each hit",
   shake: "Camera shake",
   flash: "Flashes the frame in the effect colour",
-  particles: "Sparks that burst out on each hit",
+  particles: "How strong the particles are; 0 turns them off",
   glow: "Bright parts bleed light",
   rgb: "Splits red, green and blue apart",
   glitch: "Digital tears across the frame",
   blur: "Zoom blur toward the centre",
 };
 type NumSettingKey = { [K in keyof Settings]: Settings[K] extends number ? K : never }[keyof Settings];
-const MOTION_FX = EFFECTS.slice(0, 6);
+const MOTION_FX = EFFECTS.slice(0, 5); // particles have a panel of their own
 const LOOK_FX = EFFECTS.slice(6);
 
 function baseName(name: string) {
@@ -164,6 +166,7 @@ export default function Studio() {
   const [plan, setPlan] = useState<ClipPlan>(DEFAULT_PLAN);
   const [titles, setTitles] = useState<Titles>(DEFAULT_TITLES);
   const [logo, setLogo] = useState<{ file: File; el: HTMLImageElement } | null>(null);
+  const [partImage, setPartImage] = useState<{ file: File; el: HTMLImageElement } | null>(null);
   const [analysis, setAnalysis] = useState<SongAnalysis | null>(null);
   const [sectionEdits, setSectionEdits] = useState<SongSection[] | null>(null);
   const [range, setRange] = useState<Range>({ on: false, from: 0, to: 30 });
@@ -181,6 +184,10 @@ export default function Studio() {
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setSettings((s) => ({ ...s, [k]: v }));
   const patchSpec = useCallback(
     (p: Partial<SpectrumSettings>) => setSettings((s) => ({ ...s, spec: { ...s.spec, ...p } })),
+    [],
+  );
+  const patchParts = useCallback(
+    (p: Partial<ParticleSettings>) => setSettings((s) => ({ ...s, parts: { ...s.parts, ...p } })),
     [],
   );
   const patchLyric = useCallback(
@@ -301,10 +308,11 @@ export default function Studio() {
     v.plan = plan;
     v.titles = titles;
     v.logo = logo?.el ?? null;
+    v.partImage = partImage?.el ?? null;
     v.beats = analysis?.beats ?? [];
     v.sections = sections;
     v.span = range.on ? [range.from, range.to] : [0, analysis?.duration ?? Infinity];
-  }, [clips, plan, titles, logo, analysis, sections, range]);
+  }, [clips, plan, titles, logo, partImage, analysis, sections, range]);
 
   // Your own font files and saved looks: this browser's copy first, then whatever the backup on this Mac adds.
   useEffect(() => {
@@ -504,6 +512,23 @@ export default function Studio() {
     if (logo) closeVisual(logo.el);
   }
 
+  /** Your own picture as a particle. */
+  async function changePartImage(f: File | null) {
+    if (f) {
+      const el = await openVisual(f, false);
+      if (!(el instanceof HTMLImageElement)) return setStatus(`Couldn't open “${f.name}”. Try a PNG or JPG.`);
+      setPartImage({ file: f, el });
+      setSettings((s) => ({ ...s, parts: { ...s.parts, shapes: ["image"] } }));
+    } else {
+      setPartImage(null);
+      setSettings((s) => {
+        const shapes = s.parts.shapes.filter((x) => x !== "image");
+        return { ...s, parts: { ...s.parts, shapes: shapes.length ? shapes : ["glow"] } };
+      });
+    }
+    if (partImage) closeVisual(partImage.el);
+  }
+
   /** Swaps the song (or removes it), along with its lyrics. */
   function replaceSong(f: File | null, text: string) {
     jobAbort.current?.abort();
@@ -559,7 +584,8 @@ export default function Studio() {
   const workFiles: Record<MediaKind, File> = Object.fromEntries(clips.map((c) => [`clip-${c.id}`, c.file]));
   if (songFile) workFiles.song = songFile;
   if (logo) workFiles.logo = logo.file;
-  const dirty = project ? workKey !== project.key || !sameFiles(workFiles, project.files) : !!(clips.length || song || lyrics.trim() || logo);
+  if (partImage) workFiles.particle = partImage.file;
+  const dirty = project ? workKey !== project.key || !sameFiles(workFiles, project.files) : !!(clips.length || song || lyrics.trim() || logo || partImage);
 
   /** Returns an error message, or empty when it worked. */
   async function storeProject(name: string, asNew: boolean): Promise<string> {
@@ -613,8 +639,8 @@ export default function Studio() {
       let infos = (Array.isArray(doc.clips) ? doc.clips : []).map(normalizeClip).filter((c) => c !== null);
       const old = !infos.length && p.media.visual; // a project from before there could be several clips
       if (old) infos = [{ id: "first", start: 0, loop: "loop" }];
-      const [sFile, lFile, fFile, tFile, ...cFiles] = await Promise.all([
-        ...["song", "logo", "font", "titlefont"].map((k) => projects.getMedia(p, k)),
+      const [sFile, lFile, fFile, tFile, pFile, ...cFiles] = await Promise.all([
+        ...["song", "logo", "font", "titlefont", "particle"].map((k) => projects.getMedia(p, k)),
         ...infos.map((c) => projects.getMedia(p, old ? "visual" : `clip-${c.id}`)),
       ]);
       const restore = async (id: unknown, f: File | null) => {
@@ -632,6 +658,7 @@ export default function Studio() {
       const list = infos.flatMap((info, i) => (cFiles[i] ? [{ file: cFiles[i], info }] : []));
       const { ok, bad } = await openClips(list);
       const logoEl = lFile && (await openVisual(lFile, false));
+      const partEl = pFile && (await openVisual(pFile, false));
       if (seq !== openSeq.current) {
         ok.forEach((c) => closeVisual(c.el)); // you picked something else meanwhile
         return "";
@@ -653,6 +680,8 @@ export default function Studio() {
       };
       clips.forEach(dropClip);
       if (logo) closeVisual(logo.el);
+      if (partImage) closeVisual(partImage.el);
+      setPartImage(pFile && partEl instanceof HTMLImageElement ? { file: pFile, el: partEl } : null);
       setClips(ok);
       setClipMsg("");
       setLogo(lFile && logoEl instanceof HTMLImageElement ? { file: lFile, el: logoEl } : null);
@@ -670,6 +699,7 @@ export default function Studio() {
       const held: Record<MediaKind, File> = Object.fromEntries(list.map((c) => [`clip-${c.info.id}`, c.file]));
       if (sFile) held.song = sFile;
       if (lFile) held.logo = lFile;
+      if (pFile) held.particle = pFile;
       setProject({ id: p.id, name: p.name, key: docKey(next), files: held, fontId, titleFontId });
       // The smooth versions aren't stored; make them again.
       ok.filter((c) => c.loop === "smooth" || c.loop === "bounce").forEach((c) => void makeLoop(c, c.loop));
@@ -707,6 +737,8 @@ export default function Studio() {
     setClipMsg("");
     if (logo) closeVisual(logo.el);
     setLogo(null);
+    if (partImage) closeVisual(partImage.el);
+    setPartImage(null);
     setTitles((t) => ({ ...t, title: "" })); // the artist usually stays the same
     setRange({ on: false, from: 0, to: 30 });
     replaceSong(null, "");
@@ -814,6 +846,7 @@ export default function Studio() {
           sections,
           titles,
           logo: logo?.el ?? null,
+          partImage: partImage?.el ?? null,
           fontFor: fontFamilyFor,
           name: fileName(a),
           signal: ctl.signal,
@@ -1345,6 +1378,14 @@ export default function Studio() {
 
   const effectsTab = (
     <>
+      <ParticlesPanel
+        parts={settings.parts}
+        patch={patchParts}
+        on={settings.effects.particles.amount > 0}
+        amountRow={fxRows(["particles"])}
+        imageName={partImage?.file.name ?? ""}
+        onImage={(f) => void changePartImage(f)}
+      />
       <Section id="fx-look" title="Look effects">
         <div className="grid grid-cols-[minmax(0,1fr)_64px] gap-1.5 text-[10.5px] text-[var(--bp-text-3)]">
           <span>Amount</span>

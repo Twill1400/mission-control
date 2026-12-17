@@ -23,6 +23,7 @@ export type ExportJob = {
   sections: SongSection[];
   titles: Titles;
   logo: HTMLImageElement | null;
+  partImage: HTMLImageElement | null;
   fontFor: (id: string) => string;
   name: string;
   signal: AbortSignal;
@@ -93,6 +94,7 @@ export async function exportVideo(job: ExportJob): Promise<Blob> {
     vis.sections = job.sections;
     vis.titles = job.titles;
     vis.logo = job.logo;
+    vis.partImage = job.partImage;
     vis.lines = job.lines;
     vis.fontFor = job.fontFor;
     vis.onMilkdropPreset = (name) => (vis.settings = { ...vis.settings, mdPreset: name });

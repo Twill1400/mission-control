@@ -184,6 +184,11 @@ export default function SpectrumPanel({ spec, patch, frame, accent }: Props) {
             {is("segments") && slider("segments", "Blocks per bar")}
             {thicknessLabel[mode] && slider("thickness", thicknessLabel[mode]![0], "", thicknessLabel[mode]![1])}
             {circ && slider("circleRadius", "Circle radius", "%")}
+            {is("particles") && (
+              <Row label="Glow and trails" tip="Soft lights with tails, instead of flat dots">
+                <Switch checked={spec.sparkGlow} onChange={(sparkGlow) => patch({ sparkGlow })} label="Glow and trails" />
+              </Row>
+            )}
             {is("curve", "radialWave") && (
               <Row label="Fill">
                 <Switch checked={spec.fill} onChange={(fill) => patch({ fill })} label="Fill the area" />

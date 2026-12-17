@@ -5,6 +5,7 @@ import { EFFECTS, SOURCES, type EffectId, type EffectSetting, type Settings } fr
 import { DEFAULT_LYRIC_STYLE, normalizeLyricStyle, type LyricStyle } from "./lyric-style";
 import { noteListChange, type LocalStore } from "./library-sync";
 import type { LibraryKind } from "./library-types";
+import { DEFAULT_PARTICLES, normalizeParticles, withStyle, type ParticleSettings } from "./particles";
 import { DEFAULT_SPEC, normalizeSpec, withMode, type SpectrumSettings } from "./spectrum";
 
 export type Preset = { name: string; settings: Settings };
@@ -45,6 +46,7 @@ export const DEFAULTS: Settings = {
   mdCycle: 0,
   mdBlend: 2.5,
   spec: DEFAULT_SPEC,
+  parts: DEFAULT_PARTICLES,
   bg: "#0E0F12",
   accent: "#FF6A3D",
   showLyrics: true,
@@ -53,19 +55,21 @@ export const DEFAULTS: Settings = {
   lyricStyle: DEFAULT_LYRIC_STYLE,
 };
 
-type Overrides = Partial<Omit<Settings, "effects" | "spec">> & {
+type Overrides = Partial<Omit<Settings, "effects" | "spec" | "parts">> & {
   effects?: Partial<Record<EffectId, EffectSetting>>;
   spec?: Partial<SpectrumSettings>;
+  parts?: Partial<ParticleSettings>;
 };
 
 function make(o: Overrides): Settings {
-  const { spec, ...rest } = o;
+  const { spec, parts, ...rest } = o;
   const base = spec?.mode ? withMode(DEFAULT_SPEC, spec.mode) : DEFAULT_SPEC;
   return {
     ...DEFAULTS,
     ...rest,
     effects: { ...DEFAULTS.effects, ...o.effects },
     spec: { ...base, color1: rest.accent ?? base.color1, ...spec },
+    parts: { ...withStyle(DEFAULT_PARTICLES, parts?.style ?? "sparks"), ...parts },
   };
 }
 
@@ -93,6 +97,7 @@ export const BUILT_INS: BuiltIn[] = [
         glitch: off("hats"),
         blur: { amount: 55, source: "kick" },
       },
+      parts: { shapes: ["streak", "glow"], speed: 130, pop: 70 },
       vignette: 70,
       grain: 10,
       cardSize: 66,
@@ -114,12 +119,13 @@ export const BUILT_INS: BuiltIn[] = [
         tilt: { amount: 15, source: "snare" },
         shake: off(),
         flash: { amount: 10, source: "snare" },
-        particles: { amount: 30, source: "kick" },
+        particles: { amount: 55, source: "kick" },
         glow: { amount: 45, source: "volume" },
         rgb: off("snare"),
         glitch: off("hats"),
         blur: { amount: 15, source: "kick" },
       },
+      parts: { style: "bokeh" },
       grain: 20,
       bgBlur: 80,
       bgDim: 25,
@@ -148,6 +154,7 @@ export const BUILT_INS: BuiltIn[] = [
         glitch: { amount: 75, source: "hats" },
         blur: { amount: 30, source: "kick" },
       },
+      parts: { shapes: ["square", "streak"], spin: 0, twinkle: 60 },
       grain: 35,
       layout: "fill",
       spec: { on: false },
@@ -174,6 +181,7 @@ export const BUILT_INS: BuiltIn[] = [
         glitch: off("hats"),
         blur: { amount: 40, source: "kick" },
       },
+      parts: { shapes: ["glow", "sparkle", "streak"], twinkle: 60, pop: 60 },
       cardSize: 52,
       cardRadius: 50,
       spec: { mode: "circle", glow: 45, beatScale: 25 },
@@ -248,17 +256,44 @@ export const BUILT_INS: BuiltIn[] = [
         tilt: { amount: 10, source: "snare" },
         shake: off(),
         flash: off("snare"),
-        particles: { amount: 25, source: "volume" },
+        particles: { amount: 50, source: "kick" },
         glow: { amount: 25, source: "volume" },
         rgb: { amount: 15, source: "volume" },
         glitch: off("hats"),
         blur: off(),
       },
+      parts: { style: "dust" },
       vignette: 80,
       grain: 60,
       bgDim: 45,
       spec: { mode: "bars", colorMode: "solid" },
       accent: "#FFC46B",
+    }),
+  },
+  {
+    name: "Snowfall",
+    description: "Snowflakes that gust on the kick, in your picture's colours",
+    settings: make({
+      master: 90,
+      snap: 50,
+      release: 450,
+      bounce: 20,
+      effects: {
+        zoom: { amount: 35, source: "kick" },
+        breathe: { amount: 40, source: "volume" },
+        tilt: { amount: 12, source: "snare" },
+        shake: off(),
+        flash: off("snare"),
+        particles: { amount: 80, source: "kick" },
+        glow: { amount: 40, source: "volume" },
+        rgb: off("snare"),
+        glitch: off("hats"),
+        blur: off(),
+      },
+      parts: { style: "snow", color: "picture" },
+      bgDim: 40,
+      spec: { mode: "mirror", colorMode: "solid" },
+      accent: "#CFE6FF",
     }),
   },
 ];
@@ -306,6 +341,7 @@ export function normalizeSettings(raw: unknown): Settings {
     mdCycle: num(r.mdCycle, 0, 120, D.mdCycle),
     mdBlend: num(r.mdBlend, 0, 10, D.mdBlend),
     spec: normalizeSpec(r.spec, { spectrum: r.spectrum, dbColors: r.dbColors, accent: color(r.accent, D.accent) }),
+    parts: normalizeParticles(r.parts),
     bg: color(r.bg, D.bg),
     accent: color(r.accent, D.accent),
     showLyrics: bool(r.showLyrics, D.showLyrics),
