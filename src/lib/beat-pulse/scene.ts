@@ -4,7 +4,8 @@ import { indexAt, type SongSection } from "./song-analysis";
 
 export type LoopMode = "loop" | "smooth" | "bounce" | "once";
 export type ClipInfo = { id: string; start: number; loop: LoopMode; speed: number }; // speed: 1 = as filmed
-export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+export const MIN_SPEED = 0.1;
+export const MAX_SPEED = 8;
 export type ClipPlan = {
   mode: "times" | "beats" | "sections"; // at each clip's own start time, every few beats, or at each song section
   every: number; // beats, for "beats"
@@ -65,7 +66,7 @@ export function normalizeClip(raw: unknown): ClipInfo | null {
     id: r.id,
     start: num(r.start, 0, 36000, 0),
     loop: pick(r.loop, ["loop", "smooth", "bounce", "once"] as const, "loop"),
-    speed: num(r.speed, 0.25, 4, 1),
+    speed: num(r.speed, MIN_SPEED, MAX_SPEED, 1),
   };
 }
 export function normalizeTitles(raw: unknown): Titles {

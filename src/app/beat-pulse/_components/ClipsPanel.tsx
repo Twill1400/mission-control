@@ -1,6 +1,6 @@
 "use client";
 // The pictures and videos in the project, and how they take turns on screen.
-import { SPEEDS, type ClipPlan, type LoopMode } from "@/lib/beat-pulse/scene";
+import { MAX_SPEED, MIN_SPEED, type ClipPlan, type LoopMode } from "@/lib/beat-pulse/scene";
 import type { StudioClip } from "./media";
 import { clock } from "./Transport";
 import { Hint, Icon, NumberField, Param, Row, Segmented } from "./ui";
@@ -81,20 +81,9 @@ export default function ClipsPanel({ clips, onChange, onMove, onRemove, onAdd, p
                       </option>
                     ))}
                   </select>
-                  <select
-                    aria-label={`Speed of ${c.file.name}`}
-                    data-tip="Playback speed"
-                    value={c.speed}
-                    disabled={disabled}
-                    onChange={(e) => onChange(c.id, { speed: Number(e.target.value) })}
-                    className="bp-field h-6 w-[64px] shrink-0 text-[11.5px]"
-                  >
-                    {SPEEDS.map((v) => (
-                      <option key={v} value={v}>
-                        {v}×
-                      </option>
-                    ))}
-                  </select>
+                  <span className="w-[64px] shrink-0" data-tip="Playback speed: type any number, or drag sideways">
+                    <NumberField label={`Speed of ${c.file.name}`} value={c.speed} min={MIN_SPEED} max={MAX_SPEED} step={0.01} format={(v) => `${v}×`} disabled={disabled} onChange={(v) => onChange(c.id, { speed: v })} />
+                  </span>
                   {c.preparing && <span className="shrink-0 animate-pulse text-[11px] text-[var(--bp-warn)]">Preparing…</span>}
                 </div>
               )}
