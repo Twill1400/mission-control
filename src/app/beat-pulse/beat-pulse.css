@@ -453,6 +453,11 @@
   outline: none;
 }
 
+/* Hidden tooltips near the right edge must not make the page scroll sideways. */
+.bp-app {
+  overflow-x: clip;
+}
+
 /* ---- floating panels ---- */
 .bp-app .bp-box {
   border: 1px solid var(--bp-border);

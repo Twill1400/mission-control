@@ -155,17 +155,19 @@ export default function ParticlesPanel({ parts: s, patch, on, amountRow, imageNa
                 <label className="bp-btn relative h-[30px] min-w-0 flex-1 justify-start">
                   <Icon name="image" size={13} className="shrink-0 text-[var(--bp-text-2)]" />
                   <span className="min-w-0 truncate">{imageName || "Use your own picture…"}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    aria-label="Particle picture"
-                    className="absolute size-px opacity-0"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = "";
-                      if (f) onImage(f);
-                    }}
-                  />
+                  <span className="absolute left-0 top-0 size-px overflow-hidden opacity-0">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      aria-label="Particle picture"
+                      className="size-px"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (f) onImage(f);
+                      }}
+                    />
+                  </span>
                 </label>
                 {imageName && (
                   <button type="button" aria-label="Remove particle picture" onClick={() => onImage(null)} className="bp-btn bp-btn-ghost bp-icon-btn h-[30px]">

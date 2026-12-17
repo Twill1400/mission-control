@@ -108,17 +108,19 @@ export default function TitlesPanel({ titles: s, patch, userFonts, logoName, onL
           <label className="bp-btn relative h-8 min-w-0 flex-1 justify-start">
             <Icon name="image" size={13} className="shrink-0 text-[var(--bp-text-2)]" />
             <span className="min-w-0 truncate">{logoName || "Add a logo or watermark…"}</span>
-            <input
-              type="file"
-              accept="image/*"
-              aria-label="Logo image"
-              className="absolute size-px opacity-0"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (f) onLogo(f);
-              }}
-            />
+            <span className="absolute left-0 top-0 size-px overflow-hidden opacity-0">
+              <input
+                type="file"
+                accept="image/*"
+                aria-label="Logo image"
+                className="size-px"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (f) onLogo(f);
+                }}
+              />
+            </span>
           </label>
           {logoName && (
             <button type="button" aria-label="Remove logo" onClick={() => onLogo(null)} className="bp-btn bp-btn-ghost bp-icon-btn h-8">

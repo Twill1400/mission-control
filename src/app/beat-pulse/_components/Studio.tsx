@@ -1051,17 +1051,17 @@ export default function Studio() {
     );
 
   const visualPicker = (cls: string, text: React.ReactNode) => (
-    <label className={cls} data-tip={clips.length > 1 ? "Add more. Arrange them in the Scene tab" : clips.length ? `Change ${clips[0].file.name}` : "Add images or videos (JPG, PNG, MP4, MOV)"}>
+    <label className={cls} data-tip-align="end" data-tip={clips.length > 1 ? "Add more. Arrange them in the Clips layer" : clips.length ? `Change ${clips[0].file.name}` : "Add images or videos (JPG, PNG, MP4, MOV)"}>
       <Icon name="image" size={13} className="shrink-0 text-[var(--bp-text-2)]" />
       {text}
-      <input type="file" multiple disabled={busy} accept="image/*,video/*" onChange={onVisual} className="absolute size-px opacity-0" />
+      <span className="absolute left-0 top-0 size-px overflow-hidden opacity-0"><input type="file" multiple disabled={busy} accept="image/*,video/*" onChange={onVisual} className="size-px" /></span>
     </label>
   );
   const songPicker = (cls: string, text: React.ReactNode) => (
     <label className={cls} data-tip={song ? `Song: ${song.name}` : "Add a song (MP3, WAV, M4A, or a video's sound)"}>
       <Icon name="music" size={13} className="shrink-0 text-[var(--bp-text-2)]" />
       {text}
-      <input type="file" disabled={busy} accept="audio/*,video/*" onChange={onSong} className="absolute size-px opacity-0" />
+      <span className="absolute left-0 top-0 size-px overflow-hidden opacity-0"><input type="file" disabled={busy} accept="audio/*,video/*" onChange={onSong} className="size-px" /></span>
     </label>
   );
 
@@ -1171,7 +1171,7 @@ export default function Studio() {
           <label className="bp-btn relative" data-tip="Load a look from a .json file">
             <Icon name="upload" size={13} />
             Import
-            <input type="file" accept=".json,application/json" onChange={importPreset} className="absolute size-px opacity-0" />
+            <span className="absolute left-0 top-0 size-px overflow-hidden opacity-0"><input type="file" accept=".json,application/json" onChange={importPreset} className="size-px" /></span>
           </label>
         </div>
         {presetMsg && (
@@ -1706,7 +1706,7 @@ export default function Studio() {
         <nav className={`bp-box flex min-h-0 flex-col max-lg:order-3 lg:col-start-1 lg:row-start-1 lg:w-[236px] ${ui.layersOpen ? "" : "lg:hidden"}`} aria-label="Layers">
           <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--bp-border)] pl-3 pr-1.5">
             <span className="flex-1 font-semibold">Layers</span>
-            {visualPicker("bp-btn bp-btn-ghost relative h-7 px-2 text-[11.5px]", <><Icon name="plus" size={12} />Add clip</>)}
+            {visualPicker("bp-btn bp-btn-ghost relative h-7 px-2 text-[11.5px]", <>Add clip</>)}
           </div>
           <ul className="bp-scroll m-0 flex list-none gap-px overflow-auto p-1.5 max-lg:flex-row lg:flex-col" role="list">
             {LAYERS.map((l, i) => {

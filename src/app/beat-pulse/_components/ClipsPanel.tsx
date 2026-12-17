@@ -114,18 +114,20 @@ export default function ClipsPanel({ clips, onChange, onMove, onRemove, onAdd, p
       <label className="bp-btn relative h-8" aria-disabled={disabled || undefined}>
         <Icon name="plus" size={13} />
         {clips.length ? "Add more images or videos" : "Add images or videos"}
-        <input
-          type="file"
-          multiple
-          disabled={disabled}
-          accept="image/*,video/*"
-          className="absolute size-px opacity-0"
-          onChange={(e) => {
-            const files = [...(e.target.files ?? [])];
-            e.target.value = "";
-            if (files.length) onAdd(files);
-          }}
-        />
+        <span className="absolute left-0 top-0 size-px overflow-hidden opacity-0">
+          <input
+            type="file"
+            multiple
+            disabled={disabled}
+            accept="image/*,video/*"
+            className="size-px"
+            onChange={(e) => {
+              const files = [...(e.target.files ?? [])];
+              e.target.value = "";
+              if (files.length) onAdd(files);
+            }}
+          />
+        </span>
       </label>
       {message && <Hint tone="error">{message}</Hint>}
       {many && (
