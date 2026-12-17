@@ -1,13 +1,13 @@
 "use client";
 // The pictures and videos in the project, and how they take turns on screen.
-import { MAX_SPEED, MIN_SPEED, type ClipPlan, type LoopMode } from "@/lib/beat-pulse/scene";
+import { MAX_SPEED, MIN_SPEED, tidyStarts, type ClipPlan, type LoopMode } from "@/lib/beat-pulse/scene";
 import type { StudioClip } from "./media";
 import { clock } from "./Transport";
 import { Hint, Icon, NumberField, Param, Row, Segmented } from "./ui";
 
 type Props = {
   clips: StudioClip[];
-  onChange: (id: string, p: { start?: number; loop?: LoopMode; speed?: number }) => void;
+  onChange: (id: string, p: { starts?: number[]; loop?: LoopMode; speed?: number }) => void;
   onMove: (id: string, by: -1 | 1) => void;
   onRemove: (id: string) => void;
   onAdd: (files: File[]) => void;
@@ -28,9 +28,11 @@ const LOOPS: [LoopMode, string][] = [
 
 export default function ClipsPanel({ clips, onChange, onMove, onRemove, onAdd, plan, onPlan, duration, now, message, disabled }: Props) {
   const many = clips.length > 1;
-  const timed = many && plan.mode === "times";
-  // In order of appearance when they have their own times, otherwise in the order they take turns.
-  const shown = timed ? [...clips].sort((a, b) => a.start - b.start) : clips;
+  const timed = !many || plan.mode === "times";
+  // In order of first appearance when they have their own times, otherwise in the order they take turns.
+  const shown = timed ? [...clips].sort((a, b) => a.starts[0] - b.starts[0]) : clips;
+  const here = () => Math.round(now() * 100) / 100;
+  const setStarts = (id: string, list: number[]) => onChange(id, { starts: tidyStarts(list) });
   return (
     <>
       {clips.length > 0 && (
@@ -58,18 +60,36 @@ export default function ClipsPanel({ clips, onChange, onMove, onRemove, onAdd, p
                 </button>
               </div>
               {timed && (
-                <div className="flex items-center gap-1.5 pl-5">
-                  <span className="text-[11px] text-[var(--bp-text-2)]">{i === 0 ? "Starts the video" : "Starts at"}</span>
-                  {i > 0 && (
-                    <>
+                <div className="flex flex-col gap-1 pl-5">
+                  {c.starts.map((t, j) => (
+                    <div key={`${j}-${t}`} className="flex items-center gap-1.5">
+                      <span className="w-[52px] shrink-0 text-[11px] text-[var(--bp-text-2)]">{j === 0 ? "Shows at" : "Again at"}</span>
                       <span className="w-[58px]">
-                        <NumberField label={`Start of ${c.file.name}, in seconds`} value={c.start} min={0} max={Math.max(1, Math.ceil(duration))} step={0.1} format={clock} onChange={(v) => onChange(c.id, { start: v })} />
+                        <NumberField
+                          label={`${j === 0 ? "Start" : `Showing ${j + 1}`} of ${c.file.name}, in seconds`}
+                          value={t}
+                          min={0}
+                          max={Math.max(1, Math.ceil(duration))}
+                          step={0.1}
+                          format={clock}
+                          disabled={disabled}
+                          onChange={(v) => setStarts(c.id, c.starts.map((x, k) => (k === j ? v : x)))}
+                        />
                       </span>
-                      <button type="button" onClick={() => onChange(c.id, { start: Math.round(now() * 100) / 100 })} className="bp-btn h-6 px-2 text-[11px]" data-tip="Start where the song is now">
+                      <button type="button" disabled={disabled} onClick={() => setStarts(c.id, c.starts.map((x, k) => (k === j ? here() : x)))} className="bp-btn h-6 px-2 text-[11px]" data-tip="Move this to where the song is now">
                         Set to now
                       </button>
-                    </>
-                  )}
+                      {c.starts.length > 1 && (
+                        <button type="button" disabled={disabled} aria-label={`Remove this time for ${c.file.name}`} data-tip="Remove this time" onClick={() => setStarts(c.id, c.starts.filter((_, k) => k !== j))} className="bp-btn bp-btn-ghost bp-icon-btn h-6 w-6">
+                          <Icon name="close" size={11} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <button type="button" disabled={disabled} onClick={() => setStarts(c.id, [...c.starts, here()])} className="bp-btn bp-btn-ghost h-6 self-start px-2 text-[11px]" data-tip="Show this again where the song is now">
+                    <Icon name="plus" size={11} />
+                    Show again at now
+                  </button>
                 </div>
               )}
               {c.video && (

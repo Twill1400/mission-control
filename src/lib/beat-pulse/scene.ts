@@ -3,7 +3,8 @@
 import { indexAt, type SongSection } from "./song-analysis";
 
 export type LoopMode = "loop" | "smooth" | "bounce" | "once";
-export type ClipInfo = { id: string; start: number; loop: LoopMode; speed: number }; // speed: 1 = as filmed
+// starts: the song times it comes on screen, in order. It stays until the next clip (or itself again) comes on.
+export type ClipInfo = { id: string; starts: number[]; loop: LoopMode; speed: number }; // speed: 1 = as filmed
 export const MIN_SPEED = 0.1;
 export const MAX_SPEED = 8;
 export type ClipPlan = {
@@ -59,15 +60,32 @@ export function normalizePlan(raw: unknown): ClipPlan {
     fade: num(r.fade, 0, 3, DEFAULT_PLAN.fade),
   };
 }
+/** Start times kept in order, without repeats. */
+export function tidyStarts(list: readonly number[]): number[] {
+  const out = [...new Set(list.map((t) => Math.round(Math.min(36000, Math.max(0, t)) * 100) / 100))].sort((a, b) => a - b);
+  return out.length ? out.slice(0, 100) : [0];
+}
 export function normalizeClip(raw: unknown): ClipInfo | null {
   const r = rec(raw);
   if (typeof r.id !== "string" || !/^[a-z0-9]{1,16}$/.test(r.id)) return null;
+  const list = Array.isArray(r.starts) ? r.starts.filter((t): t is number => typeof t === "number" && Number.isFinite(t)) : [num(r.start, 0, 36000, 0)];
   return {
     id: r.id,
-    start: num(r.start, 0, 36000, 0),
+    starts: tidyStarts(list),
     loop: pick(r.loop, ["loop", "smooth", "bounce", "once"] as const, "loop"),
     speed: num(r.speed, MIN_SPEED, MAX_SPEED, 1),
   };
+}
+/** A project's clips. Ones saved before clips could show more than once had the first always start the video. */
+export function normalizeClips(raw: unknown): ClipInfo[] {
+  if (!Array.isArray(raw)) return [];
+  const out = raw.map(normalizeClip).filter((c) => c !== null);
+  const older = !raw.some((c) => Array.isArray(rec(c).starts));
+  if (older && out.length) {
+    const first = out.reduce((a, c) => (c.starts[0] < a.starts[0] ? c : a));
+    first.starts = tidyStarts([0, ...first.starts.slice(1)]);
+  }
+  return out;
 }
 export function normalizeTitles(raw: unknown): Titles {
   const r = rec(raw);
@@ -101,21 +119,21 @@ export function normalizeSections(raw: unknown): SongSection[] {
 }
 
 /** One clip's turn on screen: which clip, and when its turn began. */
-export type Turn = { i: number; since: number };
+export type Turn = { i: number; since: number; fresh?: boolean }; // fresh: the video starts from its beginning
 export type Pick = { cur: Turn; prev: Turn | null; mix: number }; // mix: how far cur has faded in over prev
 
 /** Which clip shows at song time t. The same t always gives the same answer, so scrubbing and exporting agree. */
 export function pickClip(clips: readonly ClipInfo[], plan: ClipPlan, t: number, beats: readonly number[], sections: readonly SongSection[]): Pick | null {
   const n = clips.length;
   if (!n) return null;
-  if (n === 1) return { cur: { i: 0, since: 0 }, prev: null, mix: 1 };
   let turn: (slot: number) => Turn;
   let slot: number;
-  if (plan.mode === "times") {
-    const order = clips.map((c, i) => ({ i, t: c.start })).sort((a, b) => a.t - b.t || a.i - b.i);
-    order[0].t = 0; // something is always on screen
-    slot = Math.max(0, indexAt(order.map((o) => o.t), t));
-    turn = (s) => ({ i: order[s].i, since: order[s].t });
+  if (plan.mode === "times" || n === 1) {
+    // Every time any clip comes on, in order. Before the first one there's no picture.
+    const order = clips.flatMap((c, i) => c.starts.map((t) => ({ i, t }))).sort((a, b) => a.t - b.t || a.i - b.i);
+    slot = indexAt(order.map((o) => o.t), t);
+    if (slot < 0) return null;
+    turn = (s) => ({ i: order[s].i, since: order[s].t, fresh: true });
   } else if (plan.mode === "sections") {
     const times = sections.length ? sections.map((s) => s.t) : [0];
     slot = Math.max(0, indexAt(times, t));
@@ -129,16 +147,19 @@ export function pickClip(clips: readonly ClipInfo[], plan: ClipPlan, t: number, 
     turn = (s) => ({ i: s % n, since: s * len });
   }
   const cur = turn(slot);
-  const mix = plan.fade > 0 && slot > 0 ? Math.min(1, (t - cur.since) / plan.fade) : 1;
-  return { cur, prev: mix < 1 ? turn(slot - 1) : null, mix };
+  const prev = slot > 0 ? turn(slot - 1) : null;
+  // The same clip again starts over with a cut: one video can't be in two places at once.
+  if (!prev || prev.i === cur.i || plan.fade <= 0) return { cur, prev: null, mix: 1 };
+  const mix = Math.min(1, (t - cur.since) / plan.fade);
+  return { cur, prev: mix < 1 ? prev : null, mix };
 }
 
 /** Where a video should be in its own time at song time t. */
-export function clipTime(clip: ClipInfo, plan: ClipPlan, turn: Turn, t: number, dur: number): number {
+export function clipTime(clip: ClipInfo, turn: Turn, t: number, dur: number): number {
   const speed = clip.speed || 1;
   if (clip.loop === "once") return Math.min(Math.max(0, dur - 0.05), Math.max(0, t - turn.since) * speed);
   // At set times a clip starts from its beginning; when clips keep swapping they carry on instead.
-  const pos = plan.mode === "times" ? Math.max(0, t - turn.since) : t;
+  const pos = turn.fresh ? Math.max(0, t - turn.since) : t;
   return (pos * speed) % dur;
 }
 

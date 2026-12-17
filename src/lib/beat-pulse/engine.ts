@@ -288,7 +288,7 @@ export class Visualizer {
     for (const turn of p ? [p.cur, p.prev] : []) {
       const clip = turn && this.clips[turn.i];
       if (!clip || !(clip.el instanceof HTMLVideoElement)) continue;
-      await seekTo(clip.el, clipTime(clip, this.plan, turn, this.offT, clip.el.duration));
+      await seekTo(clip.el, clipTime(clip, turn, this.offT, clip.el.duration));
     }
     this.paint(dt, this.offMs / 1000);
   }
@@ -521,7 +521,7 @@ export class Visualizer {
   private syncVideos(p: Pick | null) {
     const t = this.songTime;
     const live = this.playing && !!this.audio?.src;
-    const soon = live && this.clips.length > 1 ? pickClip(this.clips, this.plan, t + 1, this.beats, this.sections)?.cur : null;
+    const soon = live ? pickClip(this.clips, this.plan, t + 1, this.beats, this.sections)?.cur : null;
     this.clips.forEach((clip, i) => {
       const v = clip.el;
       if (!(v instanceof HTMLVideoElement)) return;
@@ -531,12 +531,12 @@ export class Visualizer {
       if (!turn) {
         if (!v.paused) v.pause();
         if (soon?.i === i && !v.seeking) {
-          const first = clipTime(clip, this.plan, soon, soon.since, dur);
+          const first = clipTime(clip, soon, soon.since, dur);
           if (Math.abs(v.currentTime - first) > 0.05) v.currentTime = first;
         }
         return;
       }
-      const target = clipTime(clip, this.plan, turn, t, dur);
+      const target = clipTime(clip, turn, t, dur);
       const held = clip.loop === "once" && target >= dur - 0.06;
       const rate = clip.speed || 1;
       if (v.playbackRate !== rate) v.playbackRate = rate;
@@ -707,7 +707,7 @@ export class Visualizer {
         this.drawCover(g, img, ...sizeOf(img), W, H);
       }
       g.globalAlpha = 1;
-      if (!layers.length && !this.offline) {
+      if (!this.clips.length && !this.offline) {
         g.strokeStyle = st.accent;
         g.lineWidth = M * 0.012;
         g.beginPath();

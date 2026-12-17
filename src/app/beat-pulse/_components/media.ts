@@ -8,7 +8,7 @@ export type StudioClip = {
   play: File; // what's shown: the same file, or a version prepared to loop smoothly
   video: boolean;
   el: Visual;
-  start: number;
+  starts: number[];
   loop: LoopMode;
   speed: number;
   preparing?: boolean;
