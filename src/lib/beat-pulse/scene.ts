@@ -3,7 +3,8 @@
 import { indexAt, type SongSection } from "./song-analysis";
 
 export type LoopMode = "loop" | "smooth" | "bounce" | "once";
-export type ClipInfo = { id: string; start: number; loop: LoopMode };
+export type ClipInfo = { id: string; start: number; loop: LoopMode; speed: number }; // speed: 1 = as filmed
+export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 export type ClipPlan = {
   mode: "times" | "beats" | "sections"; // at each clip's own start time, every few beats, or at each song section
   every: number; // beats, for "beats"
@@ -60,7 +61,12 @@ export function normalizePlan(raw: unknown): ClipPlan {
 export function normalizeClip(raw: unknown): ClipInfo | null {
   const r = rec(raw);
   if (typeof r.id !== "string" || !/^[a-z0-9]{1,16}$/.test(r.id)) return null;
-  return { id: r.id, start: num(r.start, 0, 36000, 0), loop: pick(r.loop, ["loop", "smooth", "bounce", "once"] as const, "loop") };
+  return {
+    id: r.id,
+    start: num(r.start, 0, 36000, 0),
+    loop: pick(r.loop, ["loop", "smooth", "bounce", "once"] as const, "loop"),
+    speed: num(r.speed, 0.25, 4, 1),
+  };
 }
 export function normalizeTitles(raw: unknown): Titles {
   const r = rec(raw);
@@ -128,10 +134,11 @@ export function pickClip(clips: readonly ClipInfo[], plan: ClipPlan, t: number, 
 
 /** Where a video should be in its own time at song time t. */
 export function clipTime(clip: ClipInfo, plan: ClipPlan, turn: Turn, t: number, dur: number): number {
-  if (clip.loop === "once") return Math.min(Math.max(0, dur - 0.05), Math.max(0, t - turn.since));
+  const speed = clip.speed || 1;
+  if (clip.loop === "once") return Math.min(Math.max(0, dur - 0.05), Math.max(0, t - turn.since) * speed);
   // At set times a clip starts from its beginning; when clips keep swapping they carry on instead.
   const pos = plan.mode === "times" ? Math.max(0, t - turn.since) : t;
-  return pos % dur;
+  return (pos * speed) % dur;
 }
 
 /** 0–1 visibility of the title at time t, within the part of the song being shown. */

@@ -10,6 +10,7 @@ export type StudioClip = {
   el: Visual;
   start: number;
   loop: LoopMode;
+  speed: number;
   preparing?: boolean;
 };
 

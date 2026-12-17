@@ -1,13 +1,13 @@
 "use client";
 // The pictures and videos in the project, and how they take turns on screen.
-import type { ClipPlan, LoopMode } from "@/lib/beat-pulse/scene";
+import { SPEEDS, type ClipPlan, type LoopMode } from "@/lib/beat-pulse/scene";
 import type { StudioClip } from "./media";
 import { clock } from "./Transport";
 import { Hint, Icon, NumberField, Param, Row, Segmented } from "./ui";
 
 type Props = {
   clips: StudioClip[];
-  onChange: (id: string, p: { start?: number; loop?: LoopMode }) => void;
+  onChange: (id: string, p: { start?: number; loop?: LoopMode; speed?: number }) => void;
   onMove: (id: string, by: -1 | 1) => void;
   onRemove: (id: string) => void;
   onAdd: (files: File[]) => void;
@@ -78,6 +78,20 @@ export default function ClipsPanel({ clips, onChange, onMove, onRemove, onAdd, p
                     {LOOPS.map(([v, l]) => (
                       <option key={v} value={v}>
                         {l}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label={`Speed of ${c.file.name}`}
+                    data-tip="Playback speed"
+                    value={c.speed}
+                    disabled={disabled}
+                    onChange={(e) => onChange(c.id, { speed: Number(e.target.value) })}
+                    className="bp-field h-6 w-[64px] shrink-0 text-[11.5px]"
+                  >
+                    {SPEEDS.map((v) => (
+                      <option key={v} value={v}>
+                        {v}×
                       </option>
                     ))}
                   </select>

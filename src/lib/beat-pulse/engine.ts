@@ -538,6 +538,8 @@ export class Visualizer {
       }
       const target = clipTime(clip, this.plan, turn, t, dur);
       const held = clip.loop === "once" && target >= dur - 0.06;
+      const rate = clip.speed || 1;
+      if (v.playbackRate !== rate) v.playbackRate = rate;
       if (live && !held) {
         if (v.paused) void v.play().catch(() => {});
         // Correct drift, but don't fight the loop point.

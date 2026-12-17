@@ -304,7 +304,7 @@ export default function Studio() {
   useEffect(() => {
     const v = visRef.current;
     if (!v) return;
-    v.clips = clips.map(({ id, start, loop, el }) => ({ id, start, loop, el }));
+    v.clips = clips.map(({ id, start, loop, speed, el }) => ({ id, start, loop, speed, el }));
     v.plan = plan;
     v.titles = titles;
     v.logo = logo?.el ?? null;
@@ -443,7 +443,7 @@ export default function Studio() {
     const n = list.length + (old.length ? 1 : 0);
     const gap = analysis ? (analysis.duration - last) / n : 10;
     const { ok, bad } = await openClips(
-      list.map((file, i) => ({ file, info: { id: newClipId(), start: Math.round((last + gap * (old.length ? i + 1 : i)) * 10) / 10, loop: "loop" } })),
+      list.map((file, i) => ({ file, info: { id: newClipId(), start: Math.round((last + gap * (old.length ? i + 1 : i)) * 10) / 10, loop: "loop", speed: 1 } })),
     );
     if (bad.length) {
       const msg = `Couldn't open ${bad.map((b) => `“${b}”`).join(", ")}. Try a JPG, PNG, MP4 or MOV.`;
@@ -471,7 +471,7 @@ export default function Studio() {
     });
   }
 
-  function changeClip(id: string, p: { start?: number; loop?: LoopMode }) {
+  function changeClip(id: string, p: { start?: number; loop?: LoopMode; speed?: number }) {
     const c = clips.find((x) => x.id === id);
     if (!c) return;
     patchClip(c.file, p);
@@ -573,7 +573,7 @@ export default function Studio() {
     lyrics,
     presetName,
     settings,
-    clips: clips.map(({ id, start, loop }) => ({ id, start, loop })),
+    clips: clips.map(({ id, start, loop, speed }) => ({ id, start, loop, speed })),
     plan,
     titles,
     sections: sectionEdits,
@@ -638,7 +638,7 @@ export default function Studio() {
       const doc = p.doc;
       let infos = (Array.isArray(doc.clips) ? doc.clips : []).map(normalizeClip).filter((c) => c !== null);
       const old = !infos.length && p.media.visual; // a project from before there could be several clips
-      if (old) infos = [{ id: "first", start: 0, loop: "loop" }];
+      if (old) infos = [{ id: "first", start: 0, loop: "loop", speed: 1 }];
       const [sFile, lFile, fFile, tFile, pFile, ...cFiles] = await Promise.all([
         ...["song", "logo", "font", "titlefont", "particle"].map((k) => projects.getMedia(p, k)),
         ...infos.map((c) => projects.getMedia(p, old ? "visual" : `clip-${c.id}`)),
@@ -840,7 +840,7 @@ export default function Studio() {
           fadeOut: prefs.fadeOut,
           settings,
           lines: parseLrc(lyrics),
-          clips: clips.map((c, j) => ({ info: { id: c.id, start: c.start, loop: c.loop }, file: ready[j], video: c.video })),
+          clips: clips.map((c, j) => ({ info: { id: c.id, start: c.start, loop: c.loop, speed: c.speed }, file: ready[j], video: c.video })),
           plan,
           beats: analysis.beats,
           sections,
