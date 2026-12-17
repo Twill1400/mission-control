@@ -176,7 +176,7 @@ function Panel({ onOpenChange, current, suggestedName, dirty, busy, locked, onSa
       </div>
       {ask?.kind === "new" && confirm("Your unsaved changes will be lost.", "Start new", startNew)}
       {locked ? <Hint>{locked}</Hint> : <Hint>Saves your clips, song, lyrics, look, titles and export settings.</Hint>}
-      <p className={`m-0 text-[11.5px] empty:hidden ${msg.bad ? "text-[#ff8a80]" : "text-[var(--bp-text-2)]"}`} aria-live="polite">
+      <p className={`m-0 text-[11.5px] empty:hidden ${msg.bad ? "text-[var(--bp-error)]" : "text-[var(--bp-text-2)]"}`} aria-live="polite">
         {busy || msg.text}
       </p>
 
@@ -196,7 +196,7 @@ function Panel({ onOpenChange, current, suggestedName, dirty, busy, locked, onSa
                   aria-current={on || undefined}
                   onClick={() => (dirty ? setAsk({ kind: "open", id: p.id }) : void openOne(p.id))}
                   className={`flex min-w-0 flex-1 cursor-pointer flex-col rounded-[var(--bp-r)] border-0 px-2 py-1 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                    on ? "bg-[var(--bp-accent-soft)] text-white" : "bg-transparent text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
+                    on ? "bg-[var(--bp-accent-soft)] text-[var(--bp-strong)]" : "bg-transparent text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
                   }`}
                 >
                   <span className="w-full truncate font-medium">{p.name}</span>

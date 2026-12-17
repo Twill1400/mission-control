@@ -158,7 +158,7 @@ export default function TextPanel(props: Props) {
           aria-selected={on}
           onClick={() => pickFont(id)}
           className={`flex h-[30px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[var(--bp-r)] border-0 px-2 text-left transition-colors ${
-            on ? "bg-[var(--bp-accent-soft)] text-white" : "bg-transparent text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
+            on ? "bg-[var(--bp-accent-soft)] text-[var(--bp-strong)]" : "bg-transparent text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
           }`}
         >
           <span className="min-w-0 flex-1 truncate text-[15px] leading-none" style={{ fontFamily: cssFamily(id) }}>
@@ -423,7 +423,7 @@ export default function TextPanel(props: Props) {
                     setMsg(`Loaded “${p.name}”.`);
                   }}
                   className={`flex h-[30px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[var(--bp-r)] border-0 px-2 text-left transition-colors ${
-                    on ? "bg-[var(--bp-accent-soft)] text-white" : "bg-transparent text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
+                    on ? "bg-[var(--bp-accent-soft)] text-[var(--bp-strong)]" : "bg-transparent text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
                   }`}
                 >
                   <span className="min-w-0 truncate text-[14px]" style={{ fontFamily: cssFamily(p.style.font), fontWeight: p.style.weight, fontStyle: p.style.italic ? "italic" : undefined }}>

@@ -157,7 +157,7 @@ export default function ExportPanel(p: Props) {
           </div>
         )}
         {(exp.msg || busy) && (
-          <p className={`m-0 text-[11.5px] ${exp.error ? "text-[#ff8a80]" : "text-[var(--bp-text-2)]"}`} aria-live="polite">
+          <p className={`m-0 text-[11.5px] ${exp.error ? "text-[var(--bp-error)]" : "text-[var(--bp-text-2)]"}`} aria-live="polite">
             {exp.msg || exportLabel(exp)}
           </p>
         )}

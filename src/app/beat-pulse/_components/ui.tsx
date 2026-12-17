@@ -33,6 +33,7 @@ const PATHS = {
   save: "M5 3h11l3 3v15H5zM8 3v6h8M8 21v-7h8v7",
   folder: "M3 6h6l2 2h10v11H3z",
   plus: "M12 5v14M5 12h14",
+  palette: "M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4-4-7.4-9-7.4zM7.5 12.5h.01M9.5 8h.01M14.5 8h.01M17 11.5h.01",
   close: "M6 6l12 12M18 6L6 18",
   tap: "M9 11V5a2 2 0 1 1 4 0v6M13 10a2 2 0 1 1 4 0v3M17 12a2 2 0 1 1 4 0v3a7 7 0 0 1-7 7h-1a7 7 0 0 1-6-3.4L5 15.5a2 2 0 0 1 3.4-2.1L9 14",
   sparkle: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z",
@@ -116,7 +117,7 @@ export function Section({
           onClick={toggle}
           aria-expanded={open}
           aria-controls={bodyId}
-          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent pl-2.5 text-left text-[var(--bp-text)] hover:text-white"
+          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent pl-2.5 text-left text-[var(--bp-text)] hover:text-[var(--bp-strong)]"
         >
           <Icon name="chevron" size={11} className="bp-chevron shrink-0 text-[var(--bp-text-3)]" />
           <span className="truncate text-[11.5px] font-semibold">{title}</span>
@@ -373,5 +374,5 @@ export function ColorField({ value, onChange, label }: { value: string; onChange
 
 /** A small note under a group of controls. */
 export function Hint({ children, tone }: { children: React.ReactNode; tone?: "error" }) {
-  return <p className={`m-0 text-[11px] leading-snug ${tone === "error" ? "text-[#ff8a80]" : "text-[var(--bp-text-3)]"}`}>{children}</p>;
+  return <p className={`m-0 text-[11px] leading-snug ${tone === "error" ? "text-[var(--bp-error)]" : "text-[var(--bp-text-3)]"}`}>{children}</p>;
 }

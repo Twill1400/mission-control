@@ -24,6 +24,8 @@ import SpectrumPanel from "./SpectrumPanel";
 import TextPanel from "./TextPanel";
 import { LOCAL_FONTS, loadUserFonts, readUserFont, removeUserFont, restoreUserFont, type UserFont } from "./user-fonts";
 import ProjectMenu from "./ProjectMenu";
+import ThemeMenu from "./ThemeMenu";
+import { loadTheme, saveTheme, themeStyle, type ThemeChoice } from "./theme";
 import ClipsPanel from "./ClipsPanel";
 import ExportPanel, { DEFAULT_PREFS, exportLabel, normalizePrefs, normalizeRange, type Aspect, type Export, type ExportPrefs, type Finished } from "./ExportPanel";
 import Timeline, { type Range } from "./Timeline";
@@ -940,6 +942,10 @@ export default function Studio() {
   }, [ui]);
   const setLevel = useCallback((v: number) => visRef.current?.setMonitorLevel(v), []);
 
+  // ---- the app's colours, remembered on this computer ----
+  const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
+  useEffect(() => saveTheme(theme), [theme]);
+
   // "Play this section" stops at the section's end.
   const stopAt = useRef<number | null>(null);
   useEffect(() => {
@@ -1080,7 +1086,7 @@ export default function Studio() {
                   aria-pressed={on}
                   onClick={() => applyPreset(p)}
                   className={`flex h-[30px] w-full cursor-pointer items-center gap-2 rounded-[var(--bp-r)] border-0 px-2 text-left transition-colors ${
-                    on ? "bg-[var(--bp-accent-soft)] text-white" : "bg-transparent text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
+                    on ? "bg-[var(--bp-accent-soft)] text-[var(--bp-strong)]" : "bg-transparent text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
                   }`}
                 >
                   <span className="w-3 shrink-0 text-[var(--bp-accent)]">{on && <Icon name="check" size={12} />}</span>
@@ -1104,7 +1110,7 @@ export default function Studio() {
                   aria-pressed={on}
                   onClick={() => applyPreset(p)}
                   className={`flex h-[30px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-[var(--bp-r)] border-0 px-2 text-left transition-colors ${
-                    on ? "bg-[var(--bp-accent-soft)] text-white" : "bg-transparent text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
+                    on ? "bg-[var(--bp-accent-soft)] text-[var(--bp-strong)]" : "bg-transparent text-[var(--bp-text)] hover:bg-[var(--bp-hover)]"
                   }`}
                 >
                   <span className="w-3 shrink-0 text-[var(--bp-accent)]">{on && <Icon name="check" size={12} />}</span>
@@ -1496,7 +1502,7 @@ export default function Studio() {
   }
 
   return (
-    <div className="bp-app flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden">
+    <div className="bp-app flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden" style={themeStyle(theme)}>
       {/* ---- top bar ---- */}
       <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--bp-border)] bg-[var(--bp-panel)] px-2.5 py-1.5">
         <div className="flex items-center gap-1">
@@ -1558,6 +1564,7 @@ export default function Studio() {
             <span className="text-[10px] font-semibold text-[var(--bp-text-3)]">BPM</span>
           </div>
           <div className="hidden h-5 w-px bg-[var(--bp-border-strong)] sm:block" />
+          <ThemeMenu value={theme} onChange={setTheme} />
           <button
             type="button"
             className="bp-btn bp-btn-ghost bp-icon-btn max-lg:hidden"
@@ -1596,12 +1603,12 @@ export default function Studio() {
               className="block max-h-full max-w-full shadow-[0_0_0_1px_var(--bp-border-strong),0_24px_64px_rgba(0,0,0,0.55)]"
             />
             <div className="pointer-events-none absolute left-2.5 top-2.5 flex items-center gap-1.5">
-              <span className="bp-num rounded-[3px] bg-black/55 px-1.5 py-0.5 text-[10.5px] text-[var(--bp-text-2)]">
+              <span className="bp-num rounded-[3px] bg-black/55 px-1.5 py-0.5 text-[10.5px] text-[#c4c7cd]">
                 {cw} × {ch} · {aspect}
               </span>
             </div>
             {exp.phase === "exporting" && (
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70">
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 text-white">
                 <span className="bp-num text-[13px] font-semibold">{exportLabel(exp)}</span>
                 <span className="h-1.5 w-[220px] overflow-hidden rounded-full bg-[var(--bp-track)]">
                   <span className="block h-full bg-[var(--bp-accent)]" style={{ width: `${(100 * (exp.done ?? 0)) / (exp.total || 1)}%` }} />
@@ -1609,7 +1616,7 @@ export default function Studio() {
               </div>
             )}
             {(recording || converting) && (
-              <div className="pointer-events-none absolute right-2.5 top-2.5 flex items-center gap-1.5 rounded-[3px] bg-black/65 px-2 py-1 text-[10.5px] font-semibold tracking-[0.06em]">
+              <div className="pointer-events-none absolute right-2.5 top-2.5 flex items-center gap-1.5 rounded-[3px] bg-black/65 px-2 py-1 text-[10.5px] font-semibold tracking-[0.06em] text-white">
                 {recording ? (
                   <>
                     <span className="bp-blink size-1.5 rounded-full bg-[var(--bp-rec)]" />
@@ -1685,7 +1692,7 @@ export default function Studio() {
                 Lyrics
                 <span className="font-normal text-[var(--bp-text-3)]">{ls.length ? `${timedCount}/${ls.filter((l) => l.text).length} timed` : ""}</span>
               </button>
-              <span className={`flex min-w-0 flex-1 items-center gap-1.5 text-[11.5px] ${job.phase === "error" ? "text-[#ff8a80]" : "text-[var(--bp-text-2)]"}`} aria-live="polite">
+              <span className={`flex min-w-0 flex-1 items-center gap-1.5 text-[11.5px] ${job.phase === "error" ? "text-[var(--bp-error)]" : "text-[var(--bp-text-2)]"}`} aria-live="polite">
                 {job.phase === "working" && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-[var(--bp-accent)]" />}
                 <span className="truncate">
                   {job.phase === "idle" && "Lyrics are found automatically when you add a song."}
@@ -1811,7 +1818,7 @@ export default function Studio() {
                 aria-controls="inspector-body"
                 onClick={() => patchUi({ tab: id })}
                 className={`relative flex min-w-0 flex-auto cursor-pointer items-center justify-center border-0 bg-transparent px-[3px] text-[11px] font-medium transition-colors ${
-                  ui.tab === id ? "text-white" : "text-[var(--bp-text-3)] hover:text-[var(--bp-text)]"
+                  ui.tab === id ? "text-[var(--bp-strong)]" : "text-[var(--bp-text-3)] hover:text-[var(--bp-text)]"
                 }`}
               >
                 <span className="truncate">{label}</span>

@@ -140,7 +140,7 @@ export default function Timeline({ audioRef, analysis, sections, onSections, mar
       className={`absolute inset-y-0 z-10 w-2.5 cursor-ew-resize touch-none bg-[var(--bp-accent)] ${which === "from" ? "-translate-x-full rounded-l-[3px]" : "rounded-r-[3px]"}`}
       style={{ left: pct(range[which]) }}
     >
-      <span className="absolute inset-y-2.5 left-1/2 w-px -translate-x-1/2 bg-white/80" />
+      <span className="absolute inset-y-2.5 left-1/2 w-px -translate-x-1/2 bg-[var(--bp-strong)] opacity-80" />
     </div>
   );
 
@@ -152,8 +152,8 @@ export default function Timeline({ audioRef, analysis, sections, onSections, mar
         {analysis && (
           <>
             {marks.map((m, i) => (
-              <div key={i} title={`${m.label} starts`} className="pointer-events-none absolute inset-y-0 w-px bg-white/60" style={{ left: pct(m.t) }}>
-                <span className="absolute left-0 top-0 rounded-br-[2px] bg-white/80 px-[3px] text-[9px] font-bold leading-[11px] text-black">{i + 1}</span>
+              <div key={i} title={`${m.label} starts`} className="pointer-events-none absolute inset-y-0 w-px bg-[color-mix(in_srgb,var(--bp-strong)_60%,transparent)]" style={{ left: pct(m.t) }}>
+                <span className="absolute left-0 top-0 rounded-br-[2px] bg-[var(--bp-strong)] px-[3px] text-[9px] font-bold leading-[11px] text-[var(--bp-bg)] opacity-90">{i + 1}</span>
               </div>
             ))}
             {range.on && (
@@ -168,7 +168,7 @@ export default function Timeline({ audioRef, analysis, sections, onSections, mar
                 {handle("to")}
               </>
             )}
-            <div ref={head} className="pointer-events-none absolute inset-y-[-2px] z-20 w-[1.5px] bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.4)]" />
+            <div ref={head} className="pointer-events-none absolute inset-y-[-2px] z-20 w-[1.5px] bg-[var(--bp-strong)] shadow-[0_0_0_1px_rgba(0,0,0,0.4)]" />
           </>
         )}
       </div>

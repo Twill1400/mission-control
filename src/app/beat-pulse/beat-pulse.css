@@ -22,8 +22,17 @@
   --bp-text-3: #6c7079;
   /* signal colours */
   --bp-accent: #4d8dff;
-  --bp-accent-hover: #6a9fff;
-  --bp-accent-soft: rgba(77, 141, 255, 0.14);
+  --bp-accent-hover: color-mix(in srgb, var(--bp-accent) 82%, white);
+  --bp-accent-soft: color-mix(in srgb, var(--bp-accent) 14%, transparent);
+  --bp-on-accent: #fff;
+  /* set per theme (see theme.ts); these are the Midnight blue values */
+  --bp-strong: #fff;
+  --bp-thumb: #f1f2f4;
+  --bp-thumb-ring: var(--bp-panel);
+  --bp-tip-bg: #050506;
+  --bp-tip-text: var(--bp-text);
+  --bp-dots: rgba(255, 255, 255, 0.045);
+  --bp-error: #ff8a80;
   --bp-rec: #e5484d;
   --bp-ok: #3dd68c;
   --bp-warn: #f5b74e;
@@ -101,12 +110,12 @@
 .bp-app .bp-btn[aria-pressed="true"] {
   background: var(--bp-accent-soft);
   border-color: var(--bp-accent);
-  color: #fff;
+  color: var(--bp-strong);
 }
 .bp-app .bp-btn-primary {
   background: var(--bp-accent);
   border-color: var(--bp-accent);
-  color: #fff;
+  color: var(--bp-on-accent);
 }
 .bp-app .bp-btn-primary:hover:not(:disabled) {
   background: var(--bp-accent-hover);
@@ -166,7 +175,7 @@
 }
 .bp-app .bp-seg > button[aria-pressed="true"] {
   background: var(--bp-active);
-  color: #fff;
+  color: var(--bp-strong);
   box-shadow: inset 0 0 0 1px var(--bp-border-strong);
 }
 .bp-app .bp-seg > button:disabled {
@@ -259,8 +268,8 @@
   margin-top: -4px;
   border-radius: 50%;
   border: 0;
-  background: #f1f2f4;
-  box-shadow: 0 0 0 2px var(--bp-panel);
+  background: var(--bp-thumb);
+  box-shadow: 0 0 0 2px var(--bp-thumb-ring);
   transition: transform 100ms var(--bp-ease);
 }
 .bp-app .bp-range::-moz-range-thumb {
@@ -268,8 +277,8 @@
   height: 11px;
   border-radius: 50%;
   border: 0;
-  background: #f1f2f4;
-  box-shadow: 0 0 0 2px var(--bp-panel);
+  background: var(--bp-thumb);
+  box-shadow: 0 0 0 2px var(--bp-thumb-ring);
 }
 .bp-app .bp-range:hover::-webkit-slider-thumb {
   transform: scale(1.2);
@@ -308,7 +317,7 @@
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #f1f2f4;
+  background: var(--bp-thumb);
   transition: transform 140ms var(--bp-ease);
 }
 .bp-app .bp-switch[aria-checked="true"] {
@@ -380,8 +389,8 @@
   padding: 5px 8px;
   border-radius: var(--bp-r);
   border: 1px solid var(--bp-border-strong);
-  background: #050506;
-  color: var(--bp-text);
+  background: var(--bp-tip-bg);
+  color: var(--bp-tip-text);
   font-size: 11px;
   font-weight: 400;
   line-height: 1.35;
@@ -447,7 +456,7 @@
 /* ---- viewport backdrop ---- */
 .bp-app .bp-viewport {
   background-color: var(--bp-viewport);
-  background-image: radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.045) 1px, transparent 0);
+  background-image: radial-gradient(circle at 1px 1px, var(--bp-dots) 1px, transparent 0);
   background-size: 16px 16px;
 }
 
