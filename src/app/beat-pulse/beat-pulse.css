@@ -453,6 +453,27 @@
   outline: none;
 }
 
+/* ---- floating panels ---- */
+.bp-app .bp-box {
+  border: 1px solid var(--bp-border);
+  border-radius: 12px;
+  background: var(--bp-panel);
+}
+/* A handle between panels for resizing them; shows on hover. */
+.bp-app .bp-grip {
+  flex: none;
+  position: relative;
+  touch-action: none;
+  border-radius: 999px;
+  transition: background-color 120ms var(--bp-ease);
+}
+.bp-app .bp-grip:hover,
+.bp-app .bp-grip[data-dragging="true"],
+.bp-app .bp-grip:focus-visible {
+  background: var(--bp-accent);
+  outline: none;
+}
+
 /* ---- viewport backdrop ---- */
 .bp-app .bp-viewport {
   background-color: var(--bp-viewport);

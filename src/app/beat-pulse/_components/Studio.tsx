@@ -1476,7 +1476,7 @@ export default function Studio() {
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
     el.dataset.dragging = "true";
-    const move = (ev: PointerEvent) => patchUi({ inspectorW: clampW(window.innerWidth - ev.clientX) });
+    const move = (ev: PointerEvent) => patchUi({ inspectorW: clampW(window.innerWidth - 8 - ev.clientX) });
     const up = () => {
       el.dataset.dragging = "false";
       el.removeEventListener("pointermove", move);
@@ -1502,9 +1502,9 @@ export default function Studio() {
   }
 
   return (
-    <div className="bp-app flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden" style={themeStyle(theme)}>
+    <div className="bp-app flex min-h-dvh flex-col gap-2 px-2 pb-2 lg:h-dvh lg:overflow-hidden" style={themeStyle(theme)}>
       {/* ---- top bar ---- */}
-      <header className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-[var(--bp-border)] bg-[var(--bp-panel)] px-2.5 py-1.5">
+      <header className="-mx-2 flex min-h-11 shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5">
         <div className="flex items-center gap-1">
           <Link href="/" className="bp-btn bp-btn-ghost bp-icon-btn" aria-label="Back to Mission Control" data-tip="Mission Control" data-tip-align="start">
             <Icon name="back" size={14} />
@@ -1527,24 +1527,6 @@ export default function Studio() {
           onDelete={removeProject}
           onNew={newProject}
         />
-        <div className="hidden h-5 w-px bg-[var(--bp-border-strong)] sm:block" />
-        <div className="flex min-w-0 items-center gap-1.5">
-          {visualPicker("bp-btn relative max-w-[200px]", <span className="min-w-0 truncate">{clips.length > 1 ? `${clips.length} clips` : (clips[0]?.file.name ?? "Image or video")}</span>)}
-          {songPicker("bp-btn relative max-w-[200px]", <span className="min-w-0 truncate">{song?.name || "Song"}</span>)}
-        </div>
-        <div className="w-[168px]">
-          <Segmented
-            label="Format"
-            value={aspect}
-            disabled={busy}
-            options={[
-              ["1:1", "1:1", busy ? "Locked while exporting" : "Square, 1080 × 1080"],
-              ["9:16", "9:16", busy ? "Locked while exporting" : "Story, 1080 × 1920"],
-              ["16:9", "16:9", busy ? "Locked while exporting" : "Wide, 1920 × 1080"],
-            ] as const}
-            onChange={(v: Aspect) => setAspect(v)}
-          />
-        </div>
         <div className="ml-auto flex items-center gap-3">
           <div className="flex items-center gap-2.5" aria-label="Drum hits">
             {SOURCES.map((src) => (
@@ -1590,10 +1572,11 @@ export default function Studio() {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        {/* ---- work area: viewport, transport, lyrics ---- */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="bp-viewport relative flex min-h-[300px] flex-1 items-center justify-center overflow-hidden p-5 max-lg:h-[56vh] max-lg:flex-none">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 lg:grid lg:grid-cols-[minmax(0,1fr)_auto] lg:grid-rows-[minmax(0,1fr)_auto]">
+        {/* ---- preview and lyrics ---- */}
+        <div className="flex min-h-0 min-w-0 flex-col lg:col-start-1 lg:row-start-1">
+          <section className="bp-box flex min-h-0 flex-1 flex-col gap-2 p-2" aria-label="Preview">
+            <div className="bp-viewport relative flex min-h-[300px] flex-1 items-center justify-center overflow-hidden rounded-[var(--bp-r-lg)] p-5 max-lg:h-[52vh] max-lg:flex-none">
             <canvas
               ref={canvasRef}
               width={cw}
@@ -1602,11 +1585,6 @@ export default function Studio() {
               aria-label="Visualizer preview"
               className="block max-h-full max-w-full shadow-[0_0_0_1px_var(--bp-border-strong),0_24px_64px_rgba(0,0,0,0.55)]"
             />
-            <div className="pointer-events-none absolute left-2.5 top-2.5 flex items-center gap-1.5">
-              <span className="bp-num rounded-[3px] bg-black/55 px-1.5 py-0.5 text-[10.5px] text-[#c4c7cd]">
-                {cw} × {ch} · {aspect}
-              </span>
-            </div>
             {exp.phase === "exporting" && (
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 text-white">
                 <span className="bp-num text-[13px] font-semibold">{exportLabel(exp)}</span>
@@ -1637,30 +1615,26 @@ export default function Studio() {
               </div>
             )}
           </div>
-
-          <audio
-            ref={audioRef}
-            src={song?.url}
-            className="hidden"
-            onPlay={() => visRef.current?.ensureAudio()}
-            onEnded={stopRecording}
-            onPause={() => {
-              if (recRef.current) stopRecording();
-            }}
-          />
-          {song && (
-            <Timeline
-              audioRef={audioRef}
-              analysis={analysis}
-              sections={sections}
-              onSections={setSectionEdits}
-              marks={plan.mode === "times" || clips.length === 1 ? clips.flatMap((c) => c.starts.map((t) => ({ t, label: c.file.name }))).sort((a, b) => a.t - b.t) : []}
-              range={range}
-              onRange={setRange}
-              disabled={busy}
-            />
-          )}
-          <Transport audioRef={audioRef} hasSong={!!song} recording={busy} onLevel={setLevel} />
+            <div className="flex min-h-7 flex-wrap items-center gap-2 px-1">
+              <div className="w-[168px]">
+                <Segmented
+                  label="Format"
+                  value={aspect}
+                  disabled={busy}
+                  options={[
+                    ["1:1", "1:1", busy ? "Locked while exporting" : "Square, 1080 × 1080"],
+                    ["9:16", "9:16", busy ? "Locked while exporting" : "Story, 1080 × 1920"],
+                    ["16:9", "16:9", busy ? "Locked while exporting" : "Wide, 1920 × 1080"],
+                  ] as const}
+                  onChange={(v: Aspect) => setAspect(v)}
+                />
+              </div>
+              <span className="bp-num text-[11px] text-[var(--bp-text-3)]">
+                {cw} × {ch}
+              </span>
+              <span className="ml-auto">{visualPicker("bp-btn relative max-w-[220px]", <span className="min-w-0 truncate">{clips.length > 1 ? `${clips.length} clips` : (clips[0]?.file.name ?? "Add image or video")}</span>)}</span>
+            </div>
+          </section>
 
           {/* ---- lyrics dock ---- */}
           {ui.lyricsOpen && (
@@ -1669,7 +1643,7 @@ export default function Studio() {
               aria-orientation="horizontal"
               aria-label="Resize lyrics panel"
               tabIndex={0}
-              className="bp-splitter h-px cursor-row-resize max-lg:hidden"
+              className="bp-grip h-2 cursor-row-resize max-lg:hidden"
               onPointerDown={dragLyrics}
               onKeyDown={(e) => {
                 if (e.key === "ArrowUp") patchUi({ lyricsH: clampH(ui.lyricsH + 16) });
@@ -1678,7 +1652,7 @@ export default function Studio() {
             />
           )}
           <section
-            className={`flex shrink-0 flex-col bg-[var(--bp-panel)] ${ui.lyricsOpen ? "" : "border-t border-[var(--bp-border)]"}`}
+            className={`bp-box flex shrink-0 flex-col ${ui.lyricsOpen ? "" : "mt-2"}`}
             aria-label="Lyrics"
           >
             <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1">
@@ -1782,8 +1756,12 @@ export default function Studio() {
           </section>
         </div>
 
-        {/* ---- inspector ---- */}
-        {ui.inspectorOpen && (
+        {/* ---- settings ---- */}
+        <aside
+          className={`bp-box relative flex min-h-0 flex-col max-lg:order-3 lg:col-start-2 lg:row-start-1 lg:w-[var(--bp-insp)] ${ui.inspectorOpen ? "" : "lg:hidden"}`}
+          style={{ "--bp-insp": `${ui.inspectorW}px` } as React.CSSProperties}
+          aria-label="Inspector"
+        >
           <div
             role="separator"
             aria-orientation="vertical"
@@ -1792,21 +1770,13 @@ export default function Studio() {
             aria-valuemin={MIN_W}
             aria-valuemax={MAX_W}
             tabIndex={0}
-            className="bp-splitter w-px cursor-col-resize max-lg:hidden"
+            className="bp-grip absolute inset-y-3 -left-[7px] z-10 w-1.5 cursor-col-resize rounded-full max-lg:hidden"
             onPointerDown={dragInspector}
             onKeyDown={(e) => {
               if (e.key === "ArrowLeft") patchUi({ inspectorW: clampW(ui.inspectorW + 16) });
               if (e.key === "ArrowRight") patchUi({ inspectorW: clampW(ui.inspectorW - 16) });
             }}
           />
-        )}
-        <aside
-          className={`flex min-h-0 flex-col bg-[var(--bp-panel)] max-lg:border-t max-lg:border-[var(--bp-border)] lg:w-[var(--bp-insp)] lg:shrink-0 ${
-            ui.inspectorOpen ? "" : "lg:hidden"
-          }`}
-          style={{ "--bp-insp": `${ui.inspectorW}px` } as React.CSSProperties}
-          aria-label="Inspector"
-        >
           <div className="flex h-9 shrink-0 items-stretch border-b border-[var(--bp-border)]" role="tablist" aria-label="Inspector sections">
             {TABS.map(([id, label]) => (
               <button
@@ -1837,10 +1807,37 @@ export default function Studio() {
             ))}
           </div>
         </aside>
+
+        {/* ---- song: play controls and timeline ---- */}
+        <section className="bp-box flex shrink-0 flex-col max-lg:order-2 lg:col-span-2 lg:row-start-2" aria-label="Song">
+          <audio
+            ref={audioRef}
+            src={song?.url}
+            className="hidden"
+            onPlay={() => visRef.current?.ensureAudio()}
+            onEnded={stopRecording}
+            onPause={() => {
+              if (recRef.current) stopRecording();
+            }}
+          />
+          <Transport audioRef={audioRef} hasSong={!!song} recording={busy} onLevel={setLevel} extra={songPicker("bp-btn relative h-7 max-w-[220px]", <span className="min-w-0 truncate">{song?.name || "Choose song"}</span>)} />
+          {song && (
+            <Timeline
+              audioRef={audioRef}
+              analysis={analysis}
+              sections={sections}
+              onSections={setSectionEdits}
+              marks={plan.mode === "times" || clips.length === 1 ? clips.flatMap((c) => c.starts.map((t) => ({ t, label: c.file.name }))).sort((a, b) => a.t - b.t) : []}
+              range={range}
+              onRange={setRange}
+              disabled={busy}
+            />
+          )}
+        </section>
       </div>
 
       {/* ---- status bar ---- */}
-      <footer className="flex h-6 shrink-0 items-center gap-3 border-t border-[var(--bp-border)] bg-[var(--bp-bg)] px-2.5 text-[11px] text-[var(--bp-text-3)]">
+      <footer className="-mb-1 -mt-1 flex h-5 shrink-0 items-center gap-3 px-1 text-[11px] text-[var(--bp-text-3)]">
         <span className="min-w-0 flex-1 truncate" aria-live="polite">
           {status}
         </span>

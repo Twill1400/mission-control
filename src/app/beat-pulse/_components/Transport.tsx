@@ -9,6 +9,8 @@ type Props = {
   hasSong: boolean;
   recording: boolean;
   onLevel: (v: number) => void;
+  /** Shown before the volume, such as the song picker. */
+  extra?: React.ReactNode;
 };
 
 const LEVEL_KEY = "beatPulse.ui.level.v1";
@@ -20,7 +22,7 @@ export function clock(s: number) {
   return `${m}:${sec.toFixed(1).padStart(4, "0")}`;
 }
 
-export default function Transport({ audioRef, hasSong, recording, onLevel }: Props) {
+export default function Transport({ audioRef, hasSong, recording, onLevel, extra }: Props) {
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [dur, setDur] = useState(0);
@@ -115,7 +117,7 @@ export default function Transport({ audioRef, hasSong, recording, onLevel }: Pro
   const shown = muted ? 0 : level;
 
   return (
-    <div className="flex h-10 shrink-0 items-center gap-1.5 border-t border-[var(--bp-border)] bg-[var(--bp-panel)] px-2.5">
+    <div className="flex h-11 shrink-0 items-center gap-1.5 px-2.5">
       <button
         type="button"
         className="bp-btn bp-btn-ghost bp-icon-btn"
@@ -153,6 +155,7 @@ export default function Transport({ audioRef, hasSong, recording, onLevel }: Pro
         onChange={(e) => seek(+e.target.value)}
         style={{ "--p": `${pct}%` } as React.CSSProperties}
       />
+      {extra && <span className="ml-1 flex min-w-0 max-sm:hidden">{extra}</span>}
       <button
         type="button"
         className="bp-btn bp-btn-ghost bp-icon-btn ml-1"
