@@ -1171,32 +1171,42 @@ export default function Studio() {
         songName={songBase}
       />
       <Section id="scene-layout" title="Layout">
+        <Row label="Picture">
+          <Segmented
+            label="Picture"
+            value={settings.whole ? "whole" : "crop"}
+            options={[
+              ["whole", "Whole image", "Never cuts anything off"],
+              ["crop", "Crop to fill", "Trims the edges so the picture fills its space"],
+            ] as const}
+            onChange={(v) => setSettings((s) => ({ ...s, whole: v === "whole", cardShape: s.cardShape === "image" ? "frame" : s.cardShape }))}
+          />
+        </Row>
         <Row label="Layout">
           <Segmented
             label="Layout"
             value={settings.layout}
             options={[
               ["card", "Card on blur", "Your image floats over a blurred copy of itself"],
-              ["fill", "Full frame", "Your image fills the whole frame"],
+              ["fill", "Full frame", "Your image as big as it goes"],
             ] as const}
             onChange={(v: Layout) => set("layout", v)}
           />
         </Row>
         {settings.layout === "card" && (
           <>
-            <Row label="Card shape">
+            {!settings.whole && <Row label="Card shape">
               <Segmented
                 label="Card shape"
                 value={settings.cardShape}
                 options={[
                   ["frame", `Match ${aspect}`, "Same shape as the video; the picture is cropped to fill it"],
                   ["square", "Square"],
-                  ["image", "Image", "Keeps the picture's own shape, uncropped"],
                 ] as const}
                 onChange={(v: CardShape) => set("cardShape", v)}
               />
-            </Row>
-            {settingParam("cardSize", "Card size", 30, 95, 1, "%")}
+            </Row>}
+            {settingParam("cardSize", "Card size", 30, 100, 1, "%")}
             {settingParam("cardRadius", "Rounding", 0, 50, 1, "", "Corner rounding of the card")}
           </>
         )}
@@ -1205,14 +1215,14 @@ export default function Studio() {
         <Row label="Colour" tip="Shown behind everything, and around a full-frame image">
           <ColorField label="Background colour" value={settings.bg} onChange={(v) => set("bg", v)} />
         </Row>
-        {settings.layout === "card" ? (
+        {settings.layout === "card" || settings.whole ? (
           <>
             {settingParam("bgBlur", "Blur", 0, 100, 1, "", "How blurred the copy behind the card is")}
             {settingParam("bgDim", "Darkness", 0, 90, 1, "", "Darkens the background so the card stands out")}
             {settingParam("bgDrift", "Drift", 0, 100, 1, "", "Slow movement of the background")}
           </>
         ) : (
-          <Hint>Blur, darkness and drift apply to the Card on blur layout.</Hint>
+          <Hint>Blur, darkness and drift show when the picture doesn&apos;t fill the frame.</Hint>
         )}
       </Section>
       <Section
@@ -1827,9 +1837,9 @@ function loadUi(): UiPrefs {
 
 // ---- captions ----
 
-/** A look's settings with the caption and song-section settings taken from the current ones. */
+/** A look's settings with the caption, song-section and cropping settings taken from the current ones. */
 function keepCaptions(look: Settings, cur: Settings): Settings {
-  return { ...look, follow: cur.follow, showLyrics: cur.showLyrics, lyricPos: cur.lyricPos, lyricSize: cur.lyricSize, lyricStyle: cur.lyricStyle };
+  return { ...look, follow: cur.follow, whole: cur.whole, showLyrics: cur.showLyrics, lyricPos: cur.lyricPos, lyricSize: cur.lyricSize, lyricStyle: cur.lyricStyle };
 }
 
 const NO_SECTIONS: SongSection[] = [];

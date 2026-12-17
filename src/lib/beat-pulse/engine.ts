@@ -38,6 +38,7 @@ export type Settings = {
   effects: Record<EffectId, EffectSetting>;
   vignette: number; // 0–100
   grain: number; // 0–100, film grain
+  whole: boolean; // show all of the picture, instead of cropping it to fill its space
   layout: Layout; // fill: image covers the frame; card: image floats over a blurred copy
   cardShape: CardShape; // frame: same shape as the video; square; image: the picture's own shape
   cardSize: number; // % of the frame
@@ -599,6 +600,14 @@ export class Visualizer {
     const dx = sh * (Math.sin(ts * 37.1) * 0.6 + Math.sin(ts * 61.7 + 1.3) * 0.4);
     const dy = sh * (Math.sin(ts * 41.3 + 2.1) * 0.6 + Math.sin(ts * 53.9 + 0.7) * 0.4);
 
+    const whole = st.whole || (st.layout === "card" && st.cardShape === "image");
+    /** The largest scale that keeps a w × h picture inside the frame, however it's tilted or shaken. */
+    const room = (w: number, h: number) => {
+      const cos = Math.abs(Math.cos(rot));
+      const sin = Math.abs(Math.sin(rot));
+      return Math.min((W - 2 * Math.abs(dx)) / (w * cos + h * sin), (H - 2 * Math.abs(dy)) / (w * sin + h * cos));
+    };
+
     // The clip on screen, over the one it's fading from.
     const pick = pickClip(this.clips, this.plan, this.songTime, this.beats, this.sections);
     if (!this.offline) this.syncVideos(pick);
@@ -608,11 +617,11 @@ export class Visualizer {
         const img = this.clips[i].el;
         if (sizeOf(img)[0] && alpha > 0) layers.push({ img, alpha });
       };
-      // Cards that keep each picture's own shape fade out as well, since they don't cover each other.
-      if (pick.prev) add(pick.prev.i, st.layout === "card" && st.cardShape === "image" ? 1 - pick.mix : 1);
+      // Uncropped pictures fade out as well, since they don't cover each other.
+      if (pick.prev) add(pick.prev.i, whole ? 1 - pick.mix : 1);
       add(pick.cur.i, layers.length ? pick.mix : 1);
     }
-    if (layers.length && st.layout === "card") {
+    if (layers.length && (st.layout === "card" || whole)) {
       // Background: blurred copy, slowly drifting, swelling with the music.
       const drift = st.bgDrift / 100;
       for (const { img } of layers) {
@@ -633,11 +642,12 @@ export class Visualizer {
       for (const { img, alpha } of layers) {
         const [iw, ih] = sizeOf(img);
         // Card: the sharp image inside cardSize% of the frame. Frame and square
-        // shapes crop the picture to fill the card; image keeps its own shape.
-        const box = st.cardSize / 100;
+        // shapes crop the picture to fill the card; otherwise it keeps its own
+        // shape. A whole full-frame picture leaves a little room to pulse in.
+        const box = st.layout === "card" ? st.cardSize / 100 : 0.92;
         let cw: number;
         let ch: number;
-        if (st.cardShape === "image") {
+        if (whole) {
           const fit = Math.min((W * box) / iw, (H * box) / ih);
           cw = iw * fit;
           ch = ih * fit;
@@ -648,15 +658,16 @@ export class Visualizer {
           ch = H * box;
         }
         const cover = Math.max(cw / iw, ch / ih);
-        const rad = (Math.min(cw, ch) * st.cardRadius) / 100;
+        const rad = st.layout === "card" ? (Math.min(cw, ch) * st.cardRadius) / 100 : 0;
+        const s = whole ? Math.min(sc, room(cw, ch)) : sc;
         g.save();
         g.globalAlpha = alpha;
         g.translate(W / 2 + dx, H / 2 + dy);
         g.rotate(rot);
-        g.scale(sc, sc);
+        g.scale(s, s);
         g.beginPath();
         g.roundRect(-cw / 2, -ch / 2, cw, ch, rad);
-        if (img === layers[0].img || st.cardShape === "image") {
+        if (img === layers[0].img || whole) {
           g.shadowColor = "rgba(0,0,0,0.55)";
           g.shadowBlur = M * 0.06;
           g.shadowOffsetY = M * 0.02;
