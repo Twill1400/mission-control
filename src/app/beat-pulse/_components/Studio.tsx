@@ -1464,6 +1464,86 @@ export default function Studio() {
   );
 
   const lyricsBody = (
+    <>
+      <Section id="lyrics-words" title="Words and timing" actions={<span className="text-[11px] text-[var(--bp-text-3)]">{ls.length ? `${timedCount}/${ls.filter((l) => l.text).length} timed` : ""}</span>}>
+        <div className="flex flex-wrap items-center gap-2">
+              <span className={`flex w-full min-w-0 items-start gap-1.5 text-[11.5px] ${job.phase === "error" ? "text-[var(--bp-error)]" : "text-[var(--bp-text-2)]"}`} aria-live="polite">
+                {job.phase === "working" && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-[var(--bp-accent)]" />}
+                <span>
+                  {job.phase === "idle" && "Lyrics are found automatically when you add a song."}
+                  {job.phase === "working" && `Listening for lyrics… ${elapsed}s (about a quarter of the song's length)`}
+                  {(job.phase === "done" || job.phase === "error") && job.msg}
+                </span>
+              </span>
+              <label className="sr-only" htmlFor="lyrics-lang">
+                Language
+              </label>
+              <select id="lyrics-lang" value={language} onChange={(e) => setLanguage(e.target.value)} className="bp-field h-6 w-[92px] text-[11.5px]" data-tip="Language to listen for">
+                {LANGS.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+              {song && job.phase !== "working" && (
+                <button type="button" onClick={() => transcribe(song.file, language)} className="bp-btn h-6 text-[11.5px]" data-tip="Run Whisper on the song again">
+                  Find lyrics again
+                </button>
+              )}
+              {job.phase === "working" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    jobAbort.current?.abort();
+                    setJob({ phase: "idle", msg: "" });
+                  }}
+                  className="bp-btn h-6 text-[11.5px]"
+                >
+                  Cancel
+                </button>
+              )}
+        </div>
+                <label className="flex min-h-0 flex-col">
+                  <span className="sr-only">Lyrics, one line each. Fix any misheard word here.</span>
+                  <textarea
+                    value={lyrics}
+                    onChange={(e) => setLyricsState(e.target.value)}
+                    placeholder={"Lyrics appear here after you add a song, or paste your own.\nOne line each. Fix any misheard word here."}
+                    spellCheck={false}
+                    className="bp-field bp-scroll h-[240px] min-h-[120px] w-full resize-y px-2.5 py-2 font-mono text-[12px] leading-[1.6]"
+                  />
+                </label>
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={tapSync}
+                    className="bp-btn h-auto min-h-[44px] flex-col items-start gap-0.5 px-2.5 py-1.5 text-left"
+                    data-tip="Press as each line starts while the song plays"
+                    data-tip-align="start"
+                  >
+                    <span className="flex items-center gap-1.5 font-semibold">
+                      <Icon name="tap" size={13} />
+                      Tap: next line starts now
+                    </span>
+                    <span className="w-full truncate text-[11px] font-normal text-[var(--bp-text-3)]">{nextLine}</span>
+                  </button>
+                  <button type="button" onClick={resetSync} className="bp-btn" data-tip="Clear every line's time and go back to the start" data-tip-align="start">
+                    <Icon name="reset" size={13} />
+                    Reset timing and restart
+                  </button>
+                  <Segmented
+                    label="Lyric position"
+                    value={settings.lyricPos}
+                    options={[
+                      ["top", "Top"],
+                      ["middle", "Middle"],
+                      ["bottom", "Bottom"],
+                    ] as const}
+                    onChange={(v: LyricPos) => set("lyricPos", v)}
+                  />
+                  <Param label="Text size" value={settings.lyricSize} min={3} max={10} step={0.5} def={DEFAULTS.lyricSize} onChange={(v) => set("lyricSize", v)} />
+                </div>
+      </Section>
     <TextPanel
       key="text"
       style={settings.lyricStyle}
@@ -1480,6 +1560,7 @@ export default function Studio() {
       onUserFontRemove={forgetUserFont}
       onPreview={() => visRef.current?.previewLyric()}
     />
+    </>
   );
 
   const spectrumOn = settings.spec.on;
@@ -1549,22 +1630,6 @@ export default function Studio() {
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
   }
-  function dragLyrics(e: React.PointerEvent<HTMLDivElement>) {
-    const el = e.currentTarget;
-    el.setPointerCapture(e.pointerId);
-    el.dataset.dragging = "true";
-    const startY = e.clientY;
-    const startH = ui.lyricsH;
-    const move = (ev: PointerEvent) => patchUi({ lyricsH: clampH(startH + (startY - ev.clientY)) });
-    const up = () => {
-      el.dataset.dragging = "false";
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-    };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-  }
-
   return (
     <div className="bp-app flex min-h-dvh flex-col gap-2 px-2 pb-2 lg:h-dvh lg:overflow-hidden" style={themeStyle(theme)}>
       {/* ---- top bar ---- */}
@@ -1620,16 +1685,6 @@ export default function Studio() {
             onClick={() => patchUi({ layersOpen: !ui.layersOpen })}
           >
             <Icon name="panelLeft" size={15} />
-          </button>
-          <button
-            type="button"
-            className="bp-btn bp-btn-ghost bp-icon-btn max-lg:hidden"
-            aria-pressed={ui.lyricsOpen}
-            aria-label="Lyrics panel"
-            data-tip={ui.lyricsOpen ? "Hide lyrics panel" : "Show lyrics panel"}
-            onClick={() => patchUi({ lyricsOpen: !ui.lyricsOpen })}
-          >
-            <Icon name="panelBottom" size={15} />
           </button>
           <button
             type="button"
@@ -1772,124 +1827,6 @@ export default function Studio() {
             </div>
           </section>
 
-          {/* ---- lyrics dock ---- */}
-          {ui.lyricsOpen && (
-            <div
-              role="separator"
-              aria-orientation="horizontal"
-              aria-label="Resize lyrics panel"
-              tabIndex={0}
-              className="bp-grip h-2 cursor-row-resize max-lg:hidden"
-              onPointerDown={dragLyrics}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowUp") patchUi({ lyricsH: clampH(ui.lyricsH + 16) });
-                if (e.key === "ArrowDown") patchUi({ lyricsH: clampH(ui.lyricsH - 16) });
-              }}
-            />
-          )}
-          <section
-            className={`bp-box flex shrink-0 flex-col ${ui.lyricsOpen ? "" : "mt-2"}`}
-            aria-label="Lyrics"
-          >
-            <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1">
-              <button
-                type="button"
-                aria-expanded={ui.lyricsOpen}
-                onClick={() => patchUi({ lyricsOpen: !ui.lyricsOpen })}
-                className="flex h-6 cursor-pointer items-center gap-1.5 border-0 bg-transparent px-1 text-[11.5px] font-semibold text-[var(--bp-text)]"
-              >
-                <Icon name="chevron" size={11} className="bp-chevron text-[var(--bp-text-3)]" />
-                Lyrics
-                <span className="font-normal text-[var(--bp-text-3)]">{ls.length ? `${timedCount}/${ls.filter((l) => l.text).length} timed` : ""}</span>
-              </button>
-              <span className={`flex min-w-0 flex-1 items-center gap-1.5 text-[11.5px] ${job.phase === "error" ? "text-[var(--bp-error)]" : "text-[var(--bp-text-2)]"}`} aria-live="polite">
-                {job.phase === "working" && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-[var(--bp-accent)]" />}
-                <span className="truncate">
-                  {job.phase === "idle" && "Lyrics are found automatically when you add a song."}
-                  {job.phase === "working" && `Listening for lyrics… ${elapsed}s (about a quarter of the song's length)`}
-                  {(job.phase === "done" || job.phase === "error") && job.msg}
-                </span>
-              </span>
-              <label className="sr-only" htmlFor="lyrics-lang">
-                Language
-              </label>
-              <select id="lyrics-lang" value={language} onChange={(e) => setLanguage(e.target.value)} className="bp-field h-6 w-[92px] text-[11.5px]" data-tip="Language to listen for">
-                {LANGS.map(([v, l]) => (
-                  <option key={v} value={v}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-              {song && job.phase !== "working" && (
-                <button type="button" onClick={() => transcribe(song.file, language)} className="bp-btn h-6 text-[11.5px]" data-tip="Run Whisper on the song again">
-                  Find lyrics again
-                </button>
-              )}
-              {job.phase === "working" && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    jobAbort.current?.abort();
-                    setJob({ phase: "idle", msg: "" });
-                  }}
-                  className="bp-btn h-6 text-[11.5px]"
-                >
-                  Cancel
-                </button>
-              )}
-              <span className="flex items-center gap-1.5 pl-1 text-[11.5px] text-[var(--bp-text-2)]">
-                On video
-                <Switch checked={settings.showLyrics} onChange={(v) => set("showLyrics", v)} label="Show lyrics on video" />
-              </span>
-            </div>
-            {ui.lyricsOpen && (
-              <div
-                className="grid min-h-0 grid-cols-1 gap-2 px-2 pb-2 md:h-[var(--bp-lyr)] md:grid-cols-[minmax(0,1fr)_240px]"
-                style={{ "--bp-lyr": `${ui.lyricsH}px` } as React.CSSProperties}
-              >
-                <label className="flex min-h-0 flex-col">
-                  <span className="sr-only">Lyrics, one line each. Fix any misheard word here.</span>
-                  <textarea
-                    value={lyrics}
-                    onChange={(e) => setLyricsState(e.target.value)}
-                    placeholder={"Lyrics appear here after you add a song, or paste your own.\nOne line each. Fix any misheard word here."}
-                    spellCheck={false}
-                    className="bp-field bp-scroll h-[160px] min-h-[100px] w-full resize-none px-2.5 py-2 font-mono text-[12px] leading-[1.6] md:h-full"
-                  />
-                </label>
-                <div className="bp-scroll flex min-h-0 flex-col gap-2 md:overflow-y-auto">
-                  <button
-                    type="button"
-                    onClick={tapSync}
-                    className="bp-btn h-auto min-h-[44px] flex-col items-start gap-0.5 px-2.5 py-1.5 text-left"
-                    data-tip="Press as each line starts while the song plays"
-                    data-tip-align="end"
-                  >
-                    <span className="flex items-center gap-1.5 font-semibold">
-                      <Icon name="tap" size={13} />
-                      Tap: next line starts now
-                    </span>
-                    <span className="w-full truncate text-[11px] font-normal text-[var(--bp-text-3)]">{nextLine}</span>
-                  </button>
-                  <button type="button" onClick={resetSync} className="bp-btn" data-tip="Clear every line's time and go back to the start" data-tip-align="end">
-                    <Icon name="reset" size={13} />
-                    Reset timing and restart
-                  </button>
-                  <Segmented
-                    label="Lyric position"
-                    value={settings.lyricPos}
-                    options={[
-                      ["top", "Top"],
-                      ["middle", "Middle"],
-                      ["bottom", "Bottom"],
-                    ] as const}
-                    onChange={(v: LyricPos) => set("lyricPos", v)}
-                  />
-                  <Param label="Text size" value={settings.lyricSize} min={3} max={10} step={0.5} def={DEFAULTS.lyricSize} onChange={(v) => set("lyricSize", v)} />
-                </div>
-              </div>
-            )}
-          </section>
         </div>
 
         {/* ---- settings ---- */}
@@ -2005,13 +1942,12 @@ const LAYER_IDS: LayerId[] = ["look", "clips", "layout", "milkdrop", "spectrum",
 // Where each of the old tabs went, for layouts saved before the layer list.
 const FROM_TAB: Record<string, LayerId> = { looks: "look", scene: "clips", motion: "pulse", effects: "lookfx", spectrum: "spectrum", text: "lyrics", output: "export" };
 type Layer = { id: LayerId; group: string; name: string; icon: IconName; meta?: string; on?: boolean; onToggle?: (v: boolean) => void; body: React.ReactNode };
-type UiPrefs = { inspectorW: number; lyricsH: number; inspectorOpen: boolean; lyricsOpen: boolean; layersOpen: boolean; tracksOpen: boolean; layer: LayerId; folded: string[] };
+type UiPrefs = { inspectorW: number; inspectorOpen: boolean; layersOpen: boolean; tracksOpen: boolean; layer: LayerId; folded: string[] };
 const UI_KEY = "beatPulse.ui.v1";
 const MIN_W = 320;
 const MAX_W = 560;
 const clampW = (w: number) => Math.round(Math.min(MAX_W, Math.max(MIN_W, w)));
-const clampH = (h: number) => Math.round(Math.min(480, Math.max(110, h)));
-const UI_DEFAULTS: UiPrefs = { inspectorW: 360, lyricsH: 180, inspectorOpen: true, lyricsOpen: true, layersOpen: true, tracksOpen: true, layer: "look", folded: [] };
+const UI_DEFAULTS: UiPrefs = { inspectorW: 360, inspectorOpen: true, layersOpen: true, tracksOpen: true, layer: "look", folded: [] };
 
 function loadUi(): UiPrefs {
   try {
@@ -2019,9 +1955,7 @@ function loadUi(): UiPrefs {
     const layer = LAYER_IDS.includes(r.layer as LayerId) ? (r.layer as LayerId) : (FROM_TAB[r.tab ?? ""] ?? "look");
     return {
       inspectorW: clampW(Number(r.inspectorW) || UI_DEFAULTS.inspectorW),
-      lyricsH: clampH(Number(r.lyricsH) || UI_DEFAULTS.lyricsH),
       inspectorOpen: typeof r.inspectorOpen === "boolean" ? r.inspectorOpen : true,
-      lyricsOpen: typeof r.lyricsOpen === "boolean" ? r.lyricsOpen : true,
       layersOpen: typeof r.layersOpen === "boolean" ? r.layersOpen : true,
       tracksOpen: typeof r.tracksOpen === "boolean" ? r.tracksOpen : true,
       layer,
