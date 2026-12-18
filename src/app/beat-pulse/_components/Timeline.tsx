@@ -9,6 +9,7 @@ export type Range = { on: boolean; from: number; to: number };
 export const LEVEL_LABEL: Record<Level, string> = { quiet: "Quiet", steady: "Steady", peak: "Peak" };
 const LEVEL_COLOR: Record<Level, string> = { quiet: "#5b6b8c", steady: "#4d8dff", peak: "#ff7a45" };
 export const MIN_RANGE = 1;
+const MIN_PART = 1; // seconds: the shortest a part can be dragged to
 
 type Props = {
   audioRef: React.RefObject<HTMLAudioElement | null>;
@@ -118,6 +119,32 @@ export default function Timeline({ audioRef, analysis, sections, onSections, mar
     el.addEventListener("pointercancel", up);
   }
 
+  /** Moves where part i begins (and the one before it ends), keeping each part at least a second long. */
+  function setPart(i: number, t: number) {
+    const lo = sections[i - 1].t + MIN_PART;
+    const hi = (sections[i + 1]?.t ?? dur) - MIN_PART;
+    if (hi < lo) return;
+    const v = Math.round(Math.max(lo, Math.min(hi, t)) * 100) / 100;
+    if (v !== sections[i].t) onSections(sections.map((x, j) => (j === i ? { ...x, t: v } : x)));
+  }
+  function dragPart(i: number, e: React.PointerEvent<HTMLDivElement>) {
+    if (disabled || e.button !== 0) return;
+    e.stopPropagation();
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    el.dataset.dragging = "true";
+    const move = (ev: PointerEvent) => setPart(i, nearest(analysis?.beats ?? [], timeAt(ev.clientX), (6 / width) * dur));
+    const up = () => {
+      el.dataset.dragging = "false";
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  }
+
   const pct = (t: number) => `${dur ? Math.min(100, (t / dur) * 100) : 0}%`;
   const handle = (which: "from" | "to") => (
     <div
@@ -193,6 +220,33 @@ export default function Timeline({ audioRef, analysis, sections, onSections, mar
               </button>
             );
           })}
+        {analysis &&
+          sections.map((s, i) =>
+            i === 0 || s.t >= dur ? null : (
+              <div
+                key={`edge-${i}`}
+                role="slider"
+                tabIndex={disabled ? -1 : 0}
+                aria-label={`Where the ${LEVEL_LABEL[s.level].toLowerCase()} part starts`}
+                aria-valuemin={0}
+                aria-valuemax={dur}
+                aria-valuenow={s.t}
+                aria-valuetext={clock(s.t)}
+                title={`${LEVEL_LABEL[sections[i - 1].level]} to ${LEVEL_LABEL[s.level].toLowerCase()} at ${clock(s.t)}. Drag to move.`}
+                onPointerDown={(e) => dragPart(i, e)}
+                onKeyDown={(e) => {
+                  const d = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+                  if (!d || disabled) return;
+                  e.preventDefault();
+                  setPart(i, s.t + d * (e.shiftKey ? 1 : 0.1));
+                }}
+                className="group/edge absolute inset-y-[-2px] z-10 w-[9px] -translate-x-[5.5px] cursor-col-resize touch-none"
+                style={{ left: pct(s.t) }}
+              >
+                <span className="absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 rounded-full bg-[var(--bp-strong)] opacity-0 transition-opacity group-hover/edge:opacity-90 group-focus-visible/edge:opacity-90 group-data-[dragging=true]/edge:opacity-100" />
+              </div>
+            ),
+          )}
       </div>
     </div>
   );

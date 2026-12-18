@@ -1,13 +1,13 @@
 "use client";
 // The pictures and videos in the project, and how they take turns on screen.
-import { MAX_SPEED, MIN_SPEED, tidyStarts, type ClipPlan, type LoopMode } from "@/lib/beat-pulse/scene";
+import { MAX_SPEED, MIN_SPEED, tidyTurns, type ClipPlan, type LoopMode } from "@/lib/beat-pulse/scene";
 import type { StudioClip } from "./media";
 import { clock } from "./Transport";
 import { Hint, Icon, NumberField, Param, Row, Segmented } from "./ui";
 
 type Props = {
   clips: StudioClip[];
-  onChange: (id: string, p: { starts?: number[]; loop?: LoopMode; speed?: number }) => void;
+  onChange: (id: string, p: { starts?: number[]; ends?: (number | null)[]; loop?: LoopMode; speed?: number }) => void;
   onMove: (id: string, by: -1 | 1) => void;
   onRemove: (id: string) => void;
   onAdd: (files: File[]) => void;
@@ -32,7 +32,8 @@ export default function ClipsPanel({ clips, onChange, onMove, onRemove, onAdd, p
   // In order of first appearance when they have their own times, otherwise in the order they take turns.
   const shown = timed ? [...clips].sort((a, b) => a.starts[0] - b.starts[0]) : clips;
   const here = () => Math.round(now() * 100) / 100;
-  const setStarts = (id: string, list: number[]) => onChange(id, { starts: tidyStarts(list) });
+  const setTurns = (id: string, starts: number[], ends: (number | null)[]) => onChange(id, tidyTurns(starts, ends));
+  const swap = <T,>(list: T[], j: number, v: T) => list.map((x, k) => (k === j ? v : x));
   return (
     <>
       {clips.length > 0 && (
@@ -62,7 +63,8 @@ export default function ClipsPanel({ clips, onChange, onMove, onRemove, onAdd, p
               {timed && (
                 <div className="flex flex-col gap-1 pl-5">
                   {c.starts.map((t, j) => (
-                    <div key={`${j}-${t}`} className="flex items-center gap-1.5">
+                    <div key={`${j}-${t}`} className="flex flex-col gap-1">
+                    <div className="flex items-center gap-1.5">
                       <span className="w-[52px] shrink-0 text-[11px] text-[var(--bp-text-2)]">{j === 0 ? "Shows at" : "Again at"}</span>
                       <span className="w-[58px]">
                         <NumberField
@@ -73,20 +75,57 @@ export default function ClipsPanel({ clips, onChange, onMove, onRemove, onAdd, p
                           step={0.1}
                           format={clock}
                           disabled={disabled}
-                          onChange={(v) => setStarts(c.id, c.starts.map((x, k) => (k === j ? v : x)))}
+                          onChange={(v) => setTurns(c.id, swap(c.starts, j, v), c.ends)}
                         />
                       </span>
-                      <button type="button" disabled={disabled} onClick={() => setStarts(c.id, c.starts.map((x, k) => (k === j ? here() : x)))} className="bp-btn h-6 px-2 text-[11px]" data-tip="Move this to where the song is now">
+                      <button type="button" disabled={disabled} onClick={() => setTurns(c.id, swap(c.starts, j, here()), c.ends)} className="bp-btn h-6 px-2 text-[11px]" data-tip="Move this to where the song is now">
                         Set to now
                       </button>
                       {c.starts.length > 1 && (
-                        <button type="button" disabled={disabled} aria-label={`Remove this time for ${c.file.name}`} data-tip="Remove this time" onClick={() => setStarts(c.id, c.starts.filter((_, k) => k !== j))} className="bp-btn bp-btn-ghost bp-icon-btn h-6 w-6">
+                        <button type="button" disabled={disabled} aria-label={`Remove this time for ${c.file.name}`} data-tip="Remove this time" onClick={() => setTurns(c.id, c.starts.filter((_, k) => k !== j), c.ends.filter((_, k) => k !== j))} className="bp-btn bp-btn-ghost bp-icon-btn h-6 w-6">
                           <Icon name="close" size={11} />
                         </button>
                       )}
                     </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-[52px] shrink-0 text-[11px] text-[var(--bp-text-2)]">Ends at</span>
+                      {c.ends[j] == null ? (
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => setTurns(c.id, c.starts, swap(c.ends, j, Math.max(here(), t + 1)))}
+                          className="bp-btn bp-btn-ghost h-6 px-2 text-[11px]"
+                          data-tip="Without an end it stays until the next clip comes on. Or drag the end of its bar under the song."
+                        >
+                          <Icon name="plus" size={11} />
+                          End at now
+                        </button>
+                      ) : (
+                        <>
+                          <span className="w-[58px]">
+                            <NumberField
+                              label={`End of ${c.file.name}${j ? ` showing ${j + 1}` : ""}, in seconds`}
+                              value={c.ends[j] as number}
+                              min={0}
+                              max={Math.max(1, Math.ceil(duration))}
+                              step={0.1}
+                              format={clock}
+                              disabled={disabled}
+                              onChange={(v) => setTurns(c.id, c.starts, swap(c.ends, j, v))}
+                            />
+                          </span>
+                          <button type="button" disabled={disabled} onClick={() => setTurns(c.id, c.starts, swap(c.ends, j, here()))} className="bp-btn h-6 px-2 text-[11px]" data-tip="End this where the song is now">
+                            Set to now
+                          </button>
+                          <button type="button" disabled={disabled} aria-label={`Remove the end of ${c.file.name}`} data-tip="No end: stays until the next clip" onClick={() => setTurns(c.id, c.starts, swap(c.ends, j, null))} className="bp-btn bp-btn-ghost bp-icon-btn h-6 w-6">
+                            <Icon name="close" size={11} />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    </div>
                   ))}
-                  <button type="button" disabled={disabled} onClick={() => setStarts(c.id, [...c.starts, here()])} className="bp-btn bp-btn-ghost h-6 self-start px-2 text-[11px]" data-tip="Show this again where the song is now">
+                  <button type="button" disabled={disabled} onClick={() => setTurns(c.id, [...c.starts, here()], [...c.ends, null])} className="bp-btn bp-btn-ghost h-6 self-start px-2 text-[11px]" data-tip="Show this again where the song is now">
                     <Icon name="plus" size={11} />
                     Show again at now
                   </button>

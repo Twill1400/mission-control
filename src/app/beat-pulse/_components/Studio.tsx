@@ -37,6 +37,7 @@ import {
   DEFAULT_PLAN,
   DEFAULT_TITLES,
   normalizeClips,
+  tidyTurns,
   normalizePlan,
   normalizeSections,
   normalizeTitles,
@@ -307,7 +308,7 @@ export default function Studio() {
   useEffect(() => {
     const v = visRef.current;
     if (!v) return;
-    v.clips = clips.map(({ id, starts, loop, speed, el }) => ({ id, starts, loop, speed, el }));
+    v.clips = clips.map(({ id, starts, ends, loop, speed, el }) => ({ id, starts, ends, loop, speed, el }));
     v.plan = plan;
     v.titles = titles;
     v.logo = logo?.el ?? null;
@@ -446,7 +447,7 @@ export default function Studio() {
     const n = list.length + (old.length ? 1 : 0);
     const gap = analysis ? (analysis.duration - last) / n : 10;
     const { ok, bad } = await openClips(
-      list.map((file, i) => ({ file, info: { id: newClipId(), starts: [Math.round((last + gap * (old.length ? i + 1 : i)) * 10) / 10], loop: "loop", speed: 1 } })),
+      list.map((file, i) => ({ file, info: { id: newClipId(), starts: [Math.round((last + gap * (old.length ? i + 1 : i)) * 10) / 10], ends: [null], loop: "loop", speed: 1 } })),
     );
     if (bad.length) {
       const msg = `Couldn't open ${bad.map((b) => `“${b}”`).join(", ")}. Try a JPG, PNG, MP4 or MOV.`;
@@ -474,11 +475,20 @@ export default function Studio() {
     });
   }
 
-  function changeClip(id: string, p: { starts?: number[]; loop?: LoopMode; speed?: number }) {
+  function changeClip(id: string, p: { starts?: number[]; ends?: (number | null)[]; loop?: LoopMode; speed?: number }) {
     const c = clips.find((x) => x.id === id);
     if (!c) return;
     patchClip(c.file, p);
     if (p.loop && p.loop !== c.loop) void makeLoop(c, p.loop);
+  }
+
+  /** A clip's bar dragged under the song: "id:j" is which showing of which clip. */
+  function moveClipTime(key: string, from: number, end: number | null) {
+    const [id, j] = [key.slice(0, key.lastIndexOf(":")), +key.slice(key.lastIndexOf(":") + 1)];
+    const c = clips.find((x) => x.id === id);
+    if (!c || !(j in c.starts)) return;
+    changeClip(id, tidyTurns(c.starts.map((t, k) => (k === j ? from : t)), c.ends.map((e, k) => (k === j ? end : e))));
+    patchUi({ layer: "clips" as LayerId, inspectorOpen: true });
   }
 
   /** Swaps in a version of the clip that repeats the way you chose. */
@@ -576,7 +586,7 @@ export default function Studio() {
     lyrics,
     presetName,
     settings,
-    clips: clips.map(({ id, starts, loop, speed }) => ({ id, starts, loop, speed })),
+    clips: clips.map(({ id, starts, ends, loop, speed }) => ({ id, starts, ends, loop, speed })),
     plan,
     titles,
     sections: sectionEdits,
@@ -641,7 +651,7 @@ export default function Studio() {
       const doc = p.doc;
       let infos = normalizeClips(doc.clips);
       const old = !infos.length && p.media.visual; // a project from before there could be several clips
-      if (old) infos = [{ id: "first", starts: [0], loop: "loop", speed: 1 }];
+      if (old) infos = [{ id: "first", starts: [0], ends: [null], loop: "loop", speed: 1 }];
       const [sFile, lFile, fFile, tFile, pFile, ...cFiles] = await Promise.all([
         ...["song", "logo", "font", "titlefont", "particle"].map((k) => projects.getMedia(p, k)),
         ...infos.map((c) => projects.getMedia(p, old ? "visual" : `clip-${c.id}`)),
@@ -843,7 +853,7 @@ export default function Studio() {
           fadeOut: prefs.fadeOut,
           settings,
           lines: parseLrc(lyrics),
-          clips: clips.map((c, j) => ({ info: { id: c.id, starts: c.starts, loop: c.loop, speed: c.speed }, file: ready[j], video: c.video })),
+          clips: clips.map((c, j) => ({ info: { id: c.id, starts: c.starts, ends: c.ends, loop: c.loop, speed: c.speed }, file: ready[j], video: c.video })),
           plan,
           beats: analysis.beats,
           sections,
@@ -1586,13 +1596,13 @@ export default function Studio() {
   const tracks: Track[] = (() => {
     const out: Track[] = [];
     const timed = plan.mode === "times" || clips.length === 1;
-    const turns = clips.flatMap((c) => c.starts.map((t) => ({ t, label: c.file.name }))).sort((a, b) => a.t - b.t);
+    const turns = clips.flatMap((c) => c.starts.map((t, j) => ({ t, end: c.ends[j] ?? null, label: c.file.name, key: `${c.id}:${j}` }))).sort((a, b) => a.t - b.t);
     out.push({
       id: "clips",
       name: "Clips",
       on: clips.length > 0,
       blocks: timed
-        ? turns.map((x, i) => ({ from: x.t, to: turns[i + 1]?.t ?? songLen, label: x.label }))
+        ? turns.map((x, i) => ({ from: x.t, to: Math.min(x.end ?? Infinity, turns[i + 1]?.t ?? songLen), label: x.label, move: { key: x.key, end: x.end } }))
         : [{ from: 0, to: songLen, label: plan.mode === "beats" ? `Take turns every ${plan.every} beats` : "Change with each part of the song" }],
     });
     if (settings.md) out.push({ id: "milkdrop", name: "MilkDrop", on: true, blocks: [] });
@@ -1913,7 +1923,15 @@ export default function Studio() {
             />
           )}
           {song && ui.tracksOpen && (
-            <LayerTracks audioRef={audioRef} duration={songLen} tracks={tracks} selected={layer.id} onSelect={(id) => patchUi({ layer: id as LayerId, inspectorOpen: true })} disabled={busy} />
+            <LayerTracks
+              audioRef={audioRef}
+              duration={songLen}
+              tracks={tracks}
+              selected={layer.id}
+              onSelect={(id) => patchUi({ layer: id as LayerId, inspectorOpen: true })}
+              onMove={moveClipTime}
+              disabled={busy}
+            />
           )}
         </section>
       </div>

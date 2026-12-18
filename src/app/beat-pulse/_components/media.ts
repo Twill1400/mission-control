@@ -9,6 +9,7 @@ export type StudioClip = {
   video: boolean;
   el: Visual;
   starts: number[];
+  ends: (number | null)[];
   loop: LoopMode;
   speed: number;
   preparing?: boolean;
