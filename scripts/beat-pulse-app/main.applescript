@@ -88,7 +88,7 @@ on startGuard()
 	set guardScript to (POSIX path of (path to me)) & "Contents/Resources/guard.sh"
 	set guardLog to (POSIX path of (path to home folder)) & "Library/Logs/T3-memory.log"
 	try
-		do shell script "nohup /bin/bash " & quoted form of guardScript & " " & serverPID & " " & memoryLimitMB & " " & quoted form of guardLog & " > /dev/null 2>&1 < /dev/null &"
+		do shell script "nohup /bin/bash " & quoted form of guardScript & " " & serverPID & " " & memoryLimitMB & " " & quoted form of guardLog & " " & quoted form of projectDir & " > /dev/null 2>&1 < /dev/null &"
 	end try
 end startGuard
 
