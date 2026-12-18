@@ -5,6 +5,7 @@ property projectDir : "__PROJECT__"
 property nodeBin : "__NODE__"
 property pageURL : "http://localhost:3000/beat-pulse"
 property serverPID : ""
+property memoryLimitMB : 24576 -- 24 GB of this Mac's 96 GB
 
 on run
 	set serverPID to "" -- properties can be saved between launches
@@ -62,7 +63,10 @@ on openBeatPulse()
 	end if
 
 	set nodeDir to do shell script "dirname " & quoted form of nodeBin
-	set serverPID to do shell script "cd " & quoted form of projectDir & " && export PATH=" & quoted form of nodeDir & ":/opt/homebrew/bin:/usr/local/bin:$PATH && { nohup " & quoted form of nodeBin & " node_modules/next/dist/bin/next dev -H localhost -p 3000 > " & quoted form of logFile & " 2>&1 < /dev/null & echo $!; }"
+	-- Add to the log rather than replace it, so what happened before a crash is still there.
+	do shell script "echo \"\n===== T3 started $(date '+%Y-%m-%d %H:%M:%S') =====\" >> " & quoted form of logFile
+	set serverPID to do shell script "cd " & quoted form of projectDir & " && export PATH=" & quoted form of nodeDir & ":/opt/homebrew/bin:/usr/local/bin:$PATH && { nohup " & quoted form of nodeBin & " node_modules/next/dist/bin/next dev -H localhost -p 3000 >> " & quoted form of logFile & " 2>&1 < /dev/null & echo $!; }"
+	startGuard()
 
 	repeat 60 times
 		delay 1
@@ -78,6 +82,15 @@ on openBeatPulse()
 	end repeat
 	giveUp("T3 didn't start. Details are in " & logFile)
 end openBeatPulse
+
+-- Watches the server's memory and stops it before the Mac runs out (guard.sh).
+on startGuard()
+	set guardScript to (POSIX path of (path to me)) & "Contents/Resources/guard.sh"
+	set guardLog to (POSIX path of (path to home folder)) & "Library/Logs/T3-memory.log"
+	try
+		do shell script "nohup /bin/bash " & quoted form of guardScript & " " & serverPID & " " & memoryLimitMB & " " & quoted form of guardLog & " > /dev/null 2>&1 < /dev/null &"
+	end try
+end startGuard
 
 on giveUp(msg)
 	activate

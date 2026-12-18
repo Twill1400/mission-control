@@ -19,6 +19,8 @@ for s in 16 32 128 256 512; do
   sips -z $((s * 2)) $((s * 2)) "$here/icon.png" --out "$tmp/icon.iconset/icon_${s}x${s}@2x.png" >/dev/null
 done
 res="$tmp/T3.app/Contents/Resources"
+cp "$here/guard.sh" "$res/guard.sh"
+chmod +x "$res/guard.sh"
 iconutil -c icns "$tmp/icon.iconset" -o "$res/applet.icns"
 rm -f "$res/Assets.car" # the stock script icon, which would win over ours
 
