@@ -1,0 +1,22 @@
+# Todd on the UGREEN NAS (UGOS Docker > Project).
+# The bot token comes from .env in this folder (copied from tools/todd/.env, never committed).
+services:
+  todd:
+    build: .
+    pull_policy: build         # rebuild from the Dockerfile on every Redeploy
+    container_name: todd
+    restart: unless-stopped
+    user: "1000:10"            # same NAS user/group as the livestream recorder
+    stop_grace_period: 60s     # time to save open recordings on restart
+    env_file: .env             # holds DISCORD_TOKEN
+    environment:
+      TZ: America/Chicago
+      RECORDINGS_DIR: /recordings
+      # OWNER_ID / GUILD_ID are optional: Todd uses the app owner and every server it is in.
+      RECORDER_ROLE: Recorder    # people with this role can also start recordings
+      MIXDOWN: "on"              # also save one file with everyone mixed together
+      MIX_FORMAT: mp3            # mp3, wav, flac or ogg
+      MAX_HOURS: "6"             # auto-stop after this long
+      EMPTY_STOP_MINUTES: "2"    # auto-stop when everyone has left for this long
+    volumes:
+      - /volume1/Todd:/recordings   # the NAS shared folder for recordings
